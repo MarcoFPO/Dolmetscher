@@ -1,0 +1,7 @@
+build/
+__pycache__/
+*.pyc
+
+# Lokale Angaben (Server-Adresse, Zielrechner) und Claude-Notizen
+deploy/local.env
+.claude/

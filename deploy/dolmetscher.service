@@ -1,0 +1,22 @@
+[Unit]
+Description=Dolmetscher – Live-Übersetzung ins Deutsche (WebSocket :8090)
+After=network-online.target gufo.service gufo-asr.service gufo-tts.service
+Wants=network-online.target gufo-asr.service gufo-tts.service
+
+[Service]
+Type=simple
+User=dolmetscher
+Group=dolmetscher
+EnvironmentFile=-/etc/default/dolmetscher
+ExecStart=/usr/local/bin/dolmetscher-server $DOLMETSCHER_OPTS
+Restart=on-failure
+RestartSec=5
+StateDirectory=dolmetscher
+StateDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

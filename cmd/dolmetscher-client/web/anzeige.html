@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dolmetscher – Anzeige</title>
+<style>
+  :root { --bg: #101318; --text: #f2f4f7; --muted: #8a94a6; --size: 34px; }
+  @media (prefers-color-scheme: light) { :root { --bg: #ffffff; --text: #111820; --muted: #6b7686; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: var(--size)/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { height: 100%; overflow-y: auto; padding: 4vh 5vw 30vh; scroll-behavior: smooth; }
+  p { margin: 0 0 .6em; }
+  p.old { opacity: .55; }
+  #state { position: fixed; right: 12px; bottom: 8px; font-size: 13px; color: var(--muted); }
+  #tools { position: fixed; right: 12px; top: 8px; font-size: 13px; opacity: .25; }
+  #tools:hover { opacity: 1; }
+  button { font: inherit; background: none; color: var(--muted); border: 1px solid var(--muted); border-radius: 5px; cursor: pointer; padding: 2px 8px; }
+</style>
+</head>
+<body>
+<div id="tools"><button id="smaller" title="kleiner">A−</button> <button id="bigger" title="größer">A+</button></div>
+<main id="list"></main>
+<div id="state">verbinde …</div>
+<script>
+const $ = id => document.getElementById(id);
+const KEEP = 200; // so viele Sätze bleiben auf der Seite
+let size = +(localStorage.viewSize || 34);
+const setSize = s => { size = Math.max(16, Math.min(96, s)); document.documentElement.style.setProperty("--size", size + "px"); localStorage.viewSize = size; };
+setSize(size);
+$("smaller").onclick = () => setSize(size - 4);
+$("bigger").onclick = () => setSize(size + 4);
+function add(e) {
+  const list = $("list");
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  list.querySelectorAll("p:not(.old)").forEach((p, i, all) => { if (i < all.length - 2) p.className = "old"; });
+  const p = document.createElement("p"); p.textContent = e.text; list.appendChild(p);
+  while (list.children.length > KEEP) list.firstChild.remove();
+  if (atEnd) list.scrollTop = list.scrollHeight;
+}
+async function load() {
+  const st = await (await fetch("/api/state")).json();
+  $("list").innerHTML = ""; (st.entries || []).slice(-KEEP).forEach(add);
+  $("state").textContent = st.running ? "" : "Übertragung gestoppt";
+}
+function connect() {
+  const es = new EventSource("/api/events");
+  es.onopen = () => load().catch(() => {});
+  es.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "translation") add(m.data);
+    else if (m.type === "cleared") $("list").innerHTML = "";
+    else if (m.type === "running") $("state").textContent = m.data ? "" : "Übertragung gestoppt";
+  };
+  es.onerror = () => { es.close(); $("state").textContent = "keine Verbindung zum Client – neuer Versuch …"; setTimeout(connect, 3000); };
+}
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+# Release bei Tag v*: bauen und alle Binärdateien samt SHA256SUMS als GitHub Release veröffentlichen.
+# Ausgerollt wird lokal mit deploy/install.sh (GitHub-Runner erreichen den KI-Server im internen Netz nicht).
+# Release-Clients enthalten keine Server-Vorgabe und fragen beim ersten Start nach der Adresse.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  release:
+    name: GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dolmetscher-${{ github.sha }}
+          path: build
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" build/* --repo "$GITHUB_REPOSITORY" --title "Dolmetscher $TAG" --generate-notes --verify-tag

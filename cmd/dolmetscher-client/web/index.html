@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dolmetscher</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1c2430; --muted: #687385; --line: #dde2ea;
+    --accent: #2f6fde; --ok: #1f9d55; --warn: #c98a00; --err: #d23f3f; --size: 20px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181f; --panel: #1c222b; --text: #e6eaf0; --muted: #98a2b3; --line: #2c3440; --accent: #6b9cff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text);
+         height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0 8px 0 0; }
+  label { color: var(--muted); font-size: 13px; }
+  input, select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+                          background: var(--bg); color: var(--text); }
+  input[type=checkbox] { padding: 0; vertical-align: middle; }
+  input#server { width: 260px; }
+  select#device { max-width: 320px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; min-width: 90px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .bar { display: flex; gap: 14px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .pill { padding: 2px 10px; border-radius: 999px; background: var(--line); font-weight: 600; }
+  .pill.läuft { background: var(--ok); color: #fff; }
+  .pill.verbinde, .pill.getrennt { background: var(--warn); color: #fff; }
+  .pill.fehler { background: var(--err); color: #fff; }
+  #detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  #notice { color: var(--warn); font-weight: 600; }
+  .meter { width: 120px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .meter > div { height: 100%; width: 0; background: var(--ok); transition: width .12s; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: inline-block; vertical-align: middle; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
+  #settings { display: none; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #settings.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; min-width: 0; }
+  #settings > .row { grid-column: 1 / -1; }
+  legend { font-weight: 600; padding: 0 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
+  .row label { color: var(--text); font-size: 14px; }
+  .hint { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  input.wide { flex: 1; min-width: 200px; }
+  main { flex: 1; overflow-y: auto; padding: 16px 20px 40px; }
+  .entry { display: flex; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: var(--size); line-height: 1.45; }
+  .entry time { color: var(--muted); font-size: 12px; padding-top: .45em; min-width: 58px; font-variant-numeric: tabular-nums; }
+  .entry .orig { color: var(--muted); font-size: .7em; margin-top: 2px; }
+  body:not(.show-orig) .entry .orig { display: none; }
+  .entry.playing { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .entry.skipped time::after { content: " ⊘"; color: var(--warn); }
+  #speech-ind { opacity: .35; }
+  #speech-ind.on { opacity: 1; }
+  input[type=range]#sp-vol { width: 140px; padding: 0; }
+  .empty { color: var(--muted); text-align: center; margin-top: 15vh; font-size: 16px; }
+  footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  footer .spacer { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dolmetscher</h1>
+  <label for="server">Server</label>
+  <input id="server" spellcheck="false" placeholder="ws://server:8090/ws">
+  <label for="device">Quelle</label>
+  <select id="device"></select>
+  <button id="refresh" title="Quellen neu einlesen">↻</button>
+  <button id="toggle" class="primary">Start</button>
+  <button id="gear" title="Einstellungen" aria-expanded="false" aria-controls="settings">⚙ Einstellungen</button>
+</header>
+<section id="settings" aria-label="Einstellungen">
+  <fieldset>
+    <legend>Mitschrift (lokale Log-Datei)</legend>
+    <div class="row">
+      <label><input type="checkbox" id="tr-on"> mitschreiben</label>
+      <label><input type="checkbox" id="tr-text"> Text (.txt)</label>
+      <label><input type="checkbox" id="tr-jsonl"> JSONL</label>
+      <label><input type="checkbox" id="tr-orig"> mit Originaltext</label>
+    </div>
+    <div class="row">
+      <label for="tr-dir">Ordner</label>
+      <input id="tr-dir" class="wide" spellcheck="false" placeholder="Vorgabe">
+      <button id="tr-open" title="Ordner im Dateimanager öffnen">Ordner öffnen</button>
+    </div>
+    <div class="hint" id="tr-info">Eine Datei je Sitzung, jeder Satz wird sofort gespeichert. Gilt ab dem nächsten Start.</div>
+  </fieldset>
+  <fieldset>
+    <legend>Sprachausgabe (wirkt sofort)</legend>
+    <div class="row">
+      <label><input type="checkbox" id="sp-on"> Übersetzung vorlesen</label>
+      <label for="sp-vol">Lautstärke</label><input id="sp-vol" type="range" min="0" max="100" value="80">
+    </div>
+    <div class="row">
+      <label for="sp-device">Ausgabe</label>
+      <select id="sp-device" style="max-width:260px"></select>
+      <button id="sp-refresh" title="Ausgabegeräte neu einlesen">↻</button>
+      <label for="sp-voice">Stimme</label>
+      <select id="sp-voice"></select>
+    </div>
+    <div class="hint" id="sp-info">Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt.</div>
+  </fieldset>
+  <fieldset>
+    <legend>Anzeige</legend>
+    <div class="row">
+      <label><input type="checkbox" id="show-orig"> Originaltext anzeigen (nur mit Mitschrift „mit Originaltext“)</label>
+    </div>
+    <div class="row"><a href="/anzeige" target="_blank">Reine Anzeige öffnen</a><span class="hint">nur Text, große Schrift, z. B. für einen zweiten Bildschirm</span></div>
+  </fieldset>
+  <div class="row"><button id="save-settings" class="primary">Übernehmen</button><span class="hint" id="saved"></span></div>
+</section>
+<div class="bar">
+  <span id="status" class="pill">bereit</span>
+  <span id="detail"></span>
+  <span id="notice"></span>
+  <span title="Sprache erkannt"><span id="speaking" class="dot"></span> Sprache</span>
+  <span id="speech-ind" title="Sprachausgabe">🔊</span>
+  <span title="Pegel der Quelle">Pegel</span><div class="meter"><div id="level"></div></div>
+</div>
+<main id="list"><div class="empty" id="empty">Noch keine Übersetzung. Quelle wählen und „Start“ drücken –<br>alles, was über die Lautsprecher läuft, erscheint hier auf Deutsch.</div></main>
+<footer>
+  <label for="size">Schrift</label><input id="size" type="range" min="14" max="40" value="20">
+  <label><input id="follow" type="checkbox" checked> mitlaufen</label>
+  <span class="spacer"></span>
+  <span class="hint" id="version"></span>
+  <button id="copy">Kopieren</button>
+  <button id="save">Speichern</button>
+  <button id="clear">Leeren</button>
+  <button id="quit" title="Client beenden">Beenden</button>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+let running = false, entries = [], config = {}, speech = {};
+
+function setStatus(status, detail) {
+  const s = $("status"); s.textContent = status; s.className = "pill " + status;
+  $("detail").textContent = detail || "";
+}
+function setNotice(msg) { $("notice").textContent = msg || ""; }
+function setRunning(r) {
+  running = r;
+  $("toggle").textContent = r ? "Stopp" : "Start";
+  $("server").disabled = $("device").disabled = $("refresh").disabled = r;
+  if (!r) { $("speaking").classList.remove("on"); $("level").style.width = "0"; }
+}
+function fillDevices(devs, selected) {
+  const sel = $("device"); sel.innerHTML = "";
+  (devs || []).forEach(d => {
+    const o = document.createElement("option"); o.value = d.id; o.textContent = d.name; sel.appendChild(o);
+    if ((selected && d.id === selected) || (!selected && d.default)) o.selected = true;
+  });
+  if (!sel.options.length) { const o = document.createElement("option"); o.textContent = "keine Quelle gefunden"; sel.appendChild(o); }
+}
+function fillSettings(st) {
+  config = st.config; const t = config.transcript || {};
+  $("tr-on").checked = !!t.enabled; $("tr-text").checked = !!t.text; $("tr-jsonl").checked = !!t.jsonl; $("tr-orig").checked = !!t.original;
+  $("tr-dir").value = t.dir || ""; $("tr-dir").placeholder = st.transcript_dir || "Vorgabe";
+  showFiles(st.transcript_files);
+  const sp = config.speech || {};
+  $("sp-on").checked = !!sp.enabled; $("sp-vol").value = sp.volume ?? 80;
+  fillOutputs(st.output_devices, sp.device);
+  updateSpeech(st.speech || {});
+}
+function fillOutputs(devs, selected) {
+  const sel = $("sp-device"); sel.innerHTML = "";
+  const d0 = document.createElement("option"); d0.value = ""; d0.textContent = "Standardgerät"; sel.appendChild(d0);
+  (devs || []).forEach(d => {
+    const o = document.createElement("option"); o.value = d.id; o.textContent = d.name + (d.default ? " (Standard)" : ""); sel.appendChild(o);
+  });
+  sel.value = selected || "";
+}
+function updateSpeech(sp) {
+  speech = sp;
+  const sel = $("sp-voice"), cur = (config.speech || {}).voice || "";
+  sel.innerHTML = "";
+  const d0 = document.createElement("option"); d0.value = ""; d0.textContent = "Vorgabe" + (sp.default ? " (" + sp.default + ")" : ""); sel.appendChild(d0);
+  (sp.voices || []).forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; sel.appendChild(o); });
+  sel.value = cur; if (sel.value !== cur) { const o = document.createElement("option"); o.value = cur; o.textContent = cur; sel.appendChild(o); sel.value = cur; }
+  $("sp-info").textContent = sp.blocked ? sp.blocked
+    : sp.active ? "Läuft." : running && !sp.available && (config.speech || {}).enabled ? "Der Server bietet gerade keine Sprachausgabe an."
+    : "Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt.";
+  $("speech-ind").classList.toggle("on", !!sp.active);
+  $("speech-ind").title = sp.active ? "Sprachausgabe läuft" : "Sprachausgabe aus";
+  document.querySelectorAll(".entry.playing").forEach(e => e.classList.remove("playing"));
+  if (sp.playing) { const e = document.querySelector(`.entry[data-seq="${sp.playing}"]`); if (e) e.classList.add("playing"); }
+}
+function speechConfig() {
+  return { enabled: $("sp-on").checked, device: $("sp-device").value, volume: +$("sp-vol").value, voice: $("sp-voice").value };
+}
+async function applySpeech() {
+  try { const st = await api("/api/speech", speechConfig()); config = st.config; updateSpeech(st.speech || {}); }
+  catch (e) { setNotice(e.message); }
+}
+function showFiles(files) {
+  $("tr-info").textContent = files && files.length ? "Aktuelle Mitschrift: " + files.join(", ")
+    : "Eine Datei je Sitzung, jeder Satz wird sofort gespeichert. Gilt ab dem nächsten Start.";
+}
+function addEntry(e) {
+  entries.push(e); $("empty").style.display = "none";
+  const div = document.createElement("div"); div.className = "entry" + (e.speech_skipped ? " skipped" : "");
+  div.dataset.seq = e.seq;
+  const t = document.createElement("time"); t.textContent = e.time; t.title = "Latenz " + e.latency_ms + " ms";
+  const p = document.createElement("div"); p.textContent = e.text;
+  if (e.original) { const o = document.createElement("div"); o.className = "orig"; o.textContent = e.original; p.appendChild(o); }
+  div.append(t, p); $("list").appendChild(div);
+  if ($("follow").checked) $("list").scrollTop = $("list").scrollHeight;
+}
+function clearList() { document.querySelectorAll(".entry").forEach(e => e.remove()); entries = []; $("empty").style.display = ""; }
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) } : { method: "POST" });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function load() {
+  const st = await (await fetch("/api/state")).json();
+  $("server").value = st.config.server;
+  if (!st.config.server) $("server").focus();
+  fillDevices(st.devices, st.config.device);
+  fillSettings(st);
+  setStatus(st.status, st.detail); setNotice(st.notice); setRunning(st.running);
+  $("version").textContent = "Client " + st.version;
+  clearList();
+  (st.entries || []).forEach(addEntry);
+}
+function currentConfig() {
+  return Object.assign({}, config, {
+    server: $("server").value.trim(), device: $("device").value,
+    transcript: { enabled: $("tr-on").checked, text: $("tr-text").checked, jsonl: $("tr-jsonl").checked,
+                  original: $("tr-orig").checked, dir: $("tr-dir").value.trim() },
+    speech: speechConfig(),
+  });
+}
+$("toggle").onclick = () => running ? api("/api/stop") : api("/api/start", currentConfig());
+$("refresh").onclick = async () => fillDevices(await (await fetch("/api/devices")).json(), $("device").value);
+$("gear").onclick = () => { const open = $("settings").classList.toggle("open"); $("gear").setAttribute("aria-expanded", open); };
+$("save-settings").onclick = async () => {
+  try { const st = await api("/api/config", currentConfig()); fillSettings(st); $("saved").textContent = "gespeichert" + (running ? " – gilt ab dem nächsten Start" : ""); }
+  catch (e) { $("saved").textContent = "Fehler: " + e.message; }
+  setTimeout(() => $("saved").textContent = "", 4000);
+};
+["sp-on", "sp-device", "sp-voice"].forEach(id => $(id).onchange = applySpeech);
+$("sp-vol").onchange = applySpeech;
+$("sp-refresh").onclick = async () => fillOutputs(await (await fetch("/api/outputs")).json(), $("sp-device").value);
+$("tr-open").onclick = () => api("/api/transcript/open").catch(e => setNotice(e.message));
+$("show-orig").onchange = e => { document.body.classList.toggle("show-orig", e.target.checked); localStorage.showOrig = e.target.checked ? "1" : ""; };
+if (localStorage.showOrig) { $("show-orig").checked = true; document.body.classList.add("show-orig"); }
+$("size").oninput = e => { document.documentElement.style.setProperty("--size", e.target.value + "px"); localStorage.size = e.target.value; };
+if (localStorage.size) { $("size").value = localStorage.size; $("size").oninput({ target: $("size") }); }
+const asText = () => entries.map(e => `[${e.time}] ${e.text}`).join("\n");
+$("copy").onclick = () => navigator.clipboard.writeText(asText());
+$("save").onclick = () => {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([asText() + "\n"], { type: "text/plain" }));
+  a.download = "dolmetscher-" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-") + ".txt"; a.click();
+};
+$("clear").onclick = () => api("/api/clear");
+$("quit").onclick = async () => { await api("/api/quit"); document.body.innerHTML = "<p style='padding:2em'>Client beendet. Dieses Fenster kann geschlossen werden.</p>"; };
+
+function connectEvents() {
+  const es = new EventSource("/api/events");
+  es.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "translation") addEntry(m.data);
+    else if (m.type === "status") setStatus(m.data.status, m.data.detail);
+    else if (m.type === "notice") setNotice(m.data);
+    else if (m.type === "running") setRunning(m.data);
+    else if (m.type === "speaking") $("speaking").classList.toggle("on", m.data);
+    else if (m.type === "cleared") clearList();
+    else if (m.type === "transcript") showFiles(m.data);
+    else if (m.type === "speech") updateSpeech(m.data);
+    else if (m.type === "speech_skipped") { const e = document.querySelector(`.entry[data-seq="${m.data}"]`); if (e) { e.classList.add("skipped"); e.querySelector("time").title += " · nicht vorgelesen"; } }
+    else if (m.type === "level") $("level").style.width = Math.max(0, Math.min(100, (m.data + 60) / 60 * 100)) + "%";
+  };
+  es.onerror = () => { es.close(); setStatus("fehler", "Client-Programm nicht erreichbar"); setTimeout(() => { load().then(connectEvents).catch(() => setTimeout(connectEvents, 2000)); }, 2000); };
+}
+load().then(connectEvents);
+</script>
+</body>
+</html>

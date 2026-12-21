@@ -1,0 +1,2 @@
+# Dolmetscher-Server – Optionen (dolmetscher-server -h)
+DOLMETSCHER_OPTS="-listen :8090 -log-dir /var/lib/dolmetscher/protokolle"

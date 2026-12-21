@@ -1,0 +1,265 @@
+package clientcore
+
+// Sprachausgabe im Client (Protokoll 3): der Server schickt zu jeder Übersetzung PCM16 24 kHz,
+// der Client puffert es (audio.Player) und spielt es auf einem wählbaren Ausgabegerät ab.
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"dolmetscher/internal/audio"
+	"dolmetscher/proto"
+
+	"github.com/coder/websocket/wsjson"
+)
+
+// Vorgaben der Wiedergabe (Konzept Abschnitt 6.4).
+const (
+	SpeechPrebuffer  = 200 * time.Millisecond // Jitter-Puffer
+	SpeechMaxBacklog = 15 * time.Second       // darüber werden die ältesten noch nicht begonnenen Sätze übersprungen
+)
+
+// SpeechConfig sind die Einstellungen der Sprachausgabe.
+type SpeechConfig struct {
+	Enabled bool   `json:"enabled"`
+	Device  string `json:"device"` // Ausgabegerät, leer = Standardgerät
+	Volume  int    `json:"volume"` // 0…100
+	Voice   string `json:"voice"`  // leer = Vorgabe des Servers
+}
+
+// DefaultSpeechConfig: aus, Lautstärke 80.
+func DefaultSpeechConfig() SpeechConfig { return SpeechConfig{Volume: 80} }
+
+// SpeechState ist der Zustand der Sprachausgabe für die Oberflächen.
+type SpeechState struct {
+	Available bool     `json:"available"`         // Server bietet Sprachausgabe an (erst nach Verbindung bekannt)
+	Voices    []string `json:"voices"`            // Stimmen des Servers
+	Default   string   `json:"default,omitempty"` // Vorgabe-Stimme des Servers
+	Active    bool     `json:"active"`            // Ausgabe läuft gerade
+	Blocked   string   `json:"blocked,omitempty"` // Grund, warum sie nicht läuft (z. B. Rückkopplung)
+	Playing   int      `json:"playing,omitempty"` // seq des gesprochenen Satzes
+}
+
+// OutputDevices liefert die Ausgabegeräte (neu eingelesen).
+func (e *Engine) OutputDevices() []audio.Device {
+	devs, err := e.opt.PlaybackDevices()
+	if err != nil {
+		log.Printf("Ausgabegeräte: %v", err)
+	}
+	e.mu.Lock()
+	e.st.OutputDevices = devs
+	e.mu.Unlock()
+	return devs
+}
+
+// feedbackReason prüft, ob die Ausgabe auf dem mitgeschnittenen Gerät landen würde ("" = in Ordnung).
+func (e *Engine) feedbackReason(c Config) string {
+	if e.opt.File != "" {
+		return "" // Testdatei: nichts wird mitgeschnitten
+	}
+	e.mu.Lock()
+	caps, outs := e.st.Devices, e.st.OutputDevices
+	e.mu.Unlock()
+	if audio.Feedback(c.Device, c.Speech.Device, caps, outs) {
+		return FeedbackNotice
+	}
+	return ""
+}
+
+// FeedbackNotice ist der Hinweis bei gesperrter Sprachausgabe (Rückkopplung).
+const FeedbackNotice = "Ausgabegerät ist das mitgeschnittene Gerät (oder nicht eindeutig) – die Sprachausgabe würde wieder " +
+	"erkannt und übersetzt. Bitte ein anderes Ausgabegerät wählen, z. B. Kopfhörer."
+
+// wantSpeech: soll in dieser Sitzung gesprochen werden? Setzt bei Sperre den Grund.
+func (e *Engine) wantSpeech(c Config) bool {
+	reason := ""
+	if c.Speech.Enabled {
+		reason = e.feedbackReason(c)
+	}
+	e.setSpeech(func(s *SpeechState) { s.Blocked = reason })
+	if reason != "" {
+		e.setNotice(reason)
+		return false
+	}
+	if e.State().Notice == FeedbackNotice {
+		e.setNotice("") // Sperre aufgehoben
+	}
+	return c.Speech.Enabled
+}
+
+func (e *Engine) setSpeech(f func(*SpeechState)) {
+	e.mu.Lock()
+	f(&e.st.Speech)
+	s := e.st.Speech
+	s.Voices = append([]string(nil), s.Voices...)
+	e.mu.Unlock()
+	e.publish(EvSpeech, s)
+}
+
+// startOutput öffnet das Ausgabegerät (falls nicht schon offen).
+func (e *Engine) startOutput(c Config) error {
+	e.mu.Lock()
+	if e.out != nil {
+		e.mu.Unlock()
+		return nil
+	}
+	p := audio.NewPlayer(SpeechPrebuffer, SpeechMaxBacklog)
+	p.SetVolume(c.Speech.Volume)
+	o := e.opt.NewOutput(c.Speech.Device)
+	e.mu.Unlock()
+	if err := o.Start(p.Fill); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.out, e.player = o, p
+	e.mu.Unlock()
+	e.setSpeech(func(s *SpeechState) { s.Active = true })
+	return nil
+}
+
+// stopOutput schließt das Ausgabegerät und verwirft ungespieltes Audio.
+func (e *Engine) stopOutput() {
+	e.mu.Lock()
+	o := e.out
+	e.out, e.player = nil, nil
+	e.mu.Unlock()
+	if o == nil {
+		return
+	}
+	o.Stop()
+	e.setSpeech(func(s *SpeechState) { s.Active, s.Playing = false, 0 })
+}
+
+func (e *Engine) playerOf() *audio.Player {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.player
+}
+
+// speechReady verarbeitet ready.speech und startet bei Bedarf die Ausgabe. Liefert, ob gesprochen wird.
+func (e *Engine) speechReady(c Config, want bool, info *proto.Speech) bool {
+	e.setSpeech(func(s *SpeechState) {
+		s.Available = info != nil && info.Available
+		s.Voices, s.Default = nil, ""
+		if info != nil {
+			s.Voices, s.Default = info.Voices, info.Default
+		}
+	})
+	if !want {
+		return false
+	}
+	if info == nil || !info.Available {
+		e.setNotice("Der Server bietet gerade keine Sprachausgabe an – nur Text.")
+		return false
+	}
+	if err := e.startOutput(c); err != nil {
+		e.setNotice("Sprachausgabe: " + err.Error())
+		return false
+	}
+	return true
+}
+
+// SetSpeech übernimmt neue Einstellungen der Sprachausgabe sofort, auch während einer Sitzung.
+func (e *Engine) SetSpeech(sc SpeechConfig) error {
+	c := e.Config()
+	old := c.Speech
+	c.Speech = sc
+	err := e.SetConfig(c)
+
+	if p := e.playerOf(); p != nil {
+		p.SetVolume(sc.Volume)
+	}
+	e.mu.Lock()
+	conn := e.conn
+	e.mu.Unlock()
+	if conn == nil {
+		e.wantSpeech(c) // nur Sperrgrund anzeigen
+		return err
+	}
+	if sc.Device != old.Device {
+		e.stopOutput()
+	}
+	on := e.wantSpeech(c)
+	e.mu.Lock()
+	available := e.st.Speech.Available
+	e.mu.Unlock()
+	if on && available {
+		if serr := e.startOutput(c); serr != nil {
+			e.setNotice("Sprachausgabe: " + serr.Error())
+			on = false
+		}
+	}
+	if !on || !available {
+		e.stopOutput()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if werr := wsjson.Write(ctx, conn, proto.Msg{Type: proto.TypeSpeech,
+		Speech: &proto.Speech{Enabled: on && available, Voice: sc.Voice, SampleRate: proto.SampleRate}}); werr != nil {
+		log.Printf("Sprachausgabe umschalten: %v", werr)
+	}
+	return err
+}
+
+// speechMsg verarbeitet speech_start / speech_end und Audio des Servers.
+func (e *Engine) speechStart(seq int) {
+	if p := e.playerOf(); p != nil {
+		e.markSkipped(p.Begin(seq))
+	}
+}
+
+func (e *Engine) speechAudio(seq int, pcm []byte) {
+	if p := e.playerOf(); p != nil {
+		e.markSkipped(p.Write(seq, pcm))
+	}
+}
+
+func (e *Engine) speechEnd(m proto.Msg) {
+	if p := e.playerOf(); p != nil {
+		p.End(m.Seq)
+	}
+	if m.Skipped {
+		e.markSkipped([]int{m.Seq})
+	}
+	if m.Message != "" {
+		e.setNotice(m.Message)
+	}
+}
+
+// markSkipped kennzeichnet Sätze, die nicht (vollständig) gesprochen wurden.
+func (e *Engine) markSkipped(seqs []int) {
+	for _, seq := range seqs {
+		e.mu.Lock()
+		for i := len(e.st.Entries) - 1; i >= 0; i-- {
+			if e.st.Entries[i].Seq == seq {
+				e.st.Entries[i].SpeechSkipped = true
+				break
+			}
+		}
+		e.mu.Unlock()
+		e.publish(EvSpeechSkipped, seq)
+	}
+}
+
+// watchPlaying meldet den gerade gesprochenen Satz an die Oberflächen, solange ctx läuft.
+func (e *Engine) watchPlaying(ctx context.Context) {
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+	last := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		cur := 0
+		if p := e.playerOf(); p != nil {
+			cur = p.Playing()
+		}
+		if cur != last {
+			last = cur
+			e.setSpeech(func(s *SpeechState) { s.Playing = cur })
+		}
+	}
+}

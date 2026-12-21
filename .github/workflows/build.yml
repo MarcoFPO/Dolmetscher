@@ -1,0 +1,64 @@
+# Wiederverwendbarer Build: Tests, dann alle Binärdateien (Linux nativ, Windows per Zig als C-Cross-Compiler).
+name: build
+on:
+  workflow_call:
+    inputs:
+      upload:
+        description: Binärdateien als Artefakt hochladen
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Systempakete (Gio, Audio)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+      - name: Formatierung (gofmt)
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -race -coverprofile=cover.out ./...
+      - name: Testabdeckung
+        run: |
+          {
+            echo '### Testabdeckung'
+            echo '```'
+            go tool cover -func=cover.out | tail -n 25
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Binärdateien
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Tags für git describe (Version)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - name: Systempakete (Gio, Audio)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+      - name: Bauen
+        run: ZIG=zig ./build.sh
+      - if: inputs.upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dolmetscher-${{ github.sha }}
+          path: build/
+          if-no-files-found: error
+          retention-days: 14
