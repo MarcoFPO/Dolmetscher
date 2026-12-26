@@ -57,6 +57,7 @@ type ui struct {
 	server     widget.Editor
 	device     widget.Enum
 	refresh    widget.Clickable
+	excludeOwn widget.Bool
 	trOn       widget.Bool
 	trText     widget.Bool
 	trJSONL    widget.Bool
@@ -134,6 +135,7 @@ func (u *ui) loadSettings() {
 	c := st.Config
 	u.server.SetText(c.Server)
 	u.device.Value = selectedDevice(st)
+	u.excludeOwn.Value = c.ExcludeOwn
 	u.trOn.Value, u.trText.Value, u.trJSONL.Value, u.trOrig.Value = c.Transcript.Enabled, c.Transcript.Text, c.Transcript.JSONL, c.Transcript.Original
 	u.trDir.SetText(c.Transcript.Dir)
 	u.fitWidth.Value, u.topMost.Value, u.showHeader.Value = c.Window.FitWidth, c.Window.TopMost, !c.Window.HideHeader
@@ -173,6 +175,7 @@ func (u *ui) currentConfig() clientcore.Config {
 	c := u.e.Config()
 	c.Server = u.server.Text()
 	c.Device = u.device.Value
+	c.ExcludeOwn = u.excludeOwn.Value
 	c.Transcript.Enabled, c.Transcript.Text, c.Transcript.JSONL, c.Transcript.Original = u.trOn.Value, u.trText.Value, u.trJSONL.Value, u.trOrig.Value
 	c.Transcript.Dir = u.trDir.Text()
 	c.Window.FitWidth, c.Window.TopMost, c.Window.HideHeader = u.fitWidth.Value, u.topMost.Value, !u.showHeader.Value
@@ -521,7 +524,17 @@ func (u *ui) layoutSettings(gtx layout.Context) layout.Dimensions {
 	if len(st.Devices) == 0 {
 		ws = append(ws, material.Body2(th, "keine Quelle gefunden").Layout)
 	}
-	ws = append(ws, u.smallButton(&u.refresh, "↻ Quellen neu einlesen"),
+	ws = append(ws, u.smallButton(&u.refresh, "↻ Quellen neu einlesen"))
+	if st.ExcludeOwnAvailable {
+		ws = append(ws,
+			material.CheckBox(th, &u.excludeOwn, "Eigene Sprachausgabe nicht aufnehmen (experimentell, gilt ab dem nächsten Start)").Layout,
+			func(gtx layout.Context) layout.Dimensions {
+				l := material.Caption(th, "Nur mit dem Standardgerät als Quelle. Nimmt dann alle Ausgabegeräte auf, nicht nur dieses.")
+				l.Color = colMuted
+				return l.Layout(gtx)
+			})
+	}
+	ws = append(ws,
 		section("Mitschrift (lokale Log-Datei, gilt ab dem nächsten Start)"),
 		material.CheckBox(th, &u.trOn, "mitschreiben").Layout,
 		material.CheckBox(th, &u.trText, "Text (.txt)").Layout,

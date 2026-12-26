@@ -6,6 +6,7 @@ package clientcore
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"dolmetscher/internal/audio"
@@ -39,6 +40,8 @@ type SpeechState struct {
 	Active    bool     `json:"active"`            // Ausgabe läuft gerade
 	Blocked   string   `json:"blocked,omitempty"` // Grund, warum sie nicht läuft (z. B. Rückkopplung)
 	Playing   int      `json:"playing,omitempty"` // seq des gesprochenen Satzes
+
+	OwnExcluded bool `json:"own_excluded"` // laufende Aufnahme enthält die eigene Sprachausgabe nicht: keine Sperre nötig
 }
 
 // OutputDevices liefert die Ausgabegeräte (neu eingelesen).
@@ -59,10 +62,17 @@ func (e *Engine) feedbackReason(c Config) string {
 		return "" // Testdatei: nichts wird mitgeschnitten
 	}
 	e.mu.Lock()
-	caps, outs := e.st.Devices, e.st.OutputDevices
+	caps, outs, cp := e.st.Devices, e.st.OutputDevices, e.cap
 	e.mu.Unlock()
-	if audio.Feedback(c.Device, c.Speech.Device, caps, outs) {
-		return FeedbackNotice
+	device, note := c.Device, ""
+	if cp != nil { // maßgeblich ist die laufende Aufnahme, nicht die (evtl. schon geänderte) Einstellung
+		if cp.excludeOwn {
+			return ""
+		}
+		device, note = cp.device, cp.note
+	}
+	if audio.Feedback(device, c.Speech.Device, caps, outs) {
+		return joinNotice(note, FeedbackNotice)
 	}
 	return ""
 }
@@ -82,8 +92,11 @@ func (e *Engine) wantSpeech(c Config) bool {
 		e.setNotice(reason)
 		return false
 	}
-	if e.State().Notice == FeedbackNotice {
-		e.setNotice("") // Sperre aufgehoben
+	e.mu.Lock()
+	n, ok := strings.CutSuffix(e.notice, FeedbackNotice)
+	e.mu.Unlock()
+	if ok {
+		e.setNotice(strings.TrimSpace(n)) // Sperre aufgehoben
 	}
 	return c.Speech.Enabled
 }

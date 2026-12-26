@@ -79,6 +79,17 @@ Rückkopplung:** Ist das Ausgabegerät das mitgeschnittene Gerät (auch über �
 eindeutig bestimmen, sperrt der Client die Sprachausgabe. Abhilfe sind Kopfhörer oder ein virtuelles Quellgerät
 (Linux: [docs/client-lubuntu.md, Abschnitt 6](docs/client-lubuntu.md)).
 
+**Eigene Sprachausgabe nicht aufnehmen** (nur Windows, experimentell, Standard aus, **noch nicht auf echter Windows-Hardware
+getestet**): Der Client nimmt dann alles auf, was Windows ausgibt, außer seinem eigenen Ton. Aufnahme und Sprachausgabe
+dürfen so dasselbe Gerät benutzen. Gilt ab dem nächsten Start der Übersetzung.
+- Aufgenommen werden **alle** Ausgabegeräte, nicht nur das Standardgerät. Deshalb geht es nur mit dem Standardgerät als
+  Quelle; bei einem anderen gewählten Gerät bleibt es bei dessen normaler Aufnahme, mit Hinweis und Sperre.
+- Microsoft nennt als Voraussetzung Build 20348, praktisch also Windows 11. Startet die Aufnahme nicht, nimmt der Client
+  normal auf, zeigt einen Hinweis, und die Sperre bleibt aktiv.
+- Die Sperre entfällt erst, wenn die Aufnahme so läuft. Vor dem Start kann sie deshalb noch angezeigt werden.
+- Windows lässt auch den Ton von Kindprozessen weg. Beim Web-Client kann das den Browser treffen, den er selbst geöffnet hat
+  (ungeprüft). Abhilfe: den Browser vorher öffnen oder den Client mit `-no-browser` starten.
+
 **Web-Client** (`dolmetscher-client-…`):
 - Windows: `dolmetscher-client-windows-amd64.exe` starten (kein Konsolenfenster). Quelle = „Lautsprecher: …“ (WASAPI-Loopback).
 - Linux: `chmod +x dolmetscher-client-linux-amd64 && ./dolmetscher-client-linux-amd64`. Schritt-für-Schritt-Anleitung für Lubuntu: [docs/client-lubuntu.md](docs/client-lubuntu.md). Quelle = „Monitor of …“

@@ -91,6 +91,8 @@ func TestLayoutAllViews(t *testing.T) {
 	frame(u, r, 220, 110) // kleinstes Fenster, ohne Kopfzeile
 	u.settings = true
 	frame(u, r, 640, 300)
+	u.st.ExcludeOwnAvailable = true // nur unter Windows angeboten
+	frame(u, r, 640, 3000)
 	u.block = "zweite Instanz"
 	u.settings, u.showHeader.Value = false, true
 	frame(u, r, 640, 300)
@@ -140,6 +142,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	u := testUI(t)
 	u.server.SetText("ws://beispiel:8090/ws")
 	u.device.Value = "mic"
+	u.excludeOwn.Value = true
 	u.trOn.Value, u.trOrig.Value = true, true
 	u.trDir.SetText("/tmp/x")
 	u.topMost.Value, u.showHeader.Value = true, false
@@ -147,6 +150,9 @@ func TestConfigRoundTrip(t *testing.T) {
 	c := u.currentConfig()
 	if c.Server != "ws://beispiel:8090/ws" || c.Device != "mic" || !c.Transcript.Enabled || !c.Transcript.Original || c.Transcript.Dir != "/tmp/x" {
 		t.Errorf("Konfiguration: %+v", c)
+	}
+	if !c.ExcludeOwn {
+		t.Error("Aufnahme ohne eigene Sprachausgabe nicht übernommen")
 	}
 	if !c.Window.TopMost || !c.Window.HideHeader || c.Window.FontSize != 30 || c.Window.Width != 500 || c.Window.Height != 250 {
 		t.Errorf("Fenster: %+v", c.Window)
@@ -162,6 +168,9 @@ func TestConfigRoundTrip(t *testing.T) {
 	v := newUI(u.e, "")
 	if v.server.Text() != "ws://beispiel:8090/ws" || v.device.Value != "mic" || v.showHeader.Value || v.font != 30 {
 		t.Errorf("neu geladen: server %q gerät %q kopf %v schrift %v", v.server.Text(), v.device.Value, v.showHeader.Value, v.font)
+	}
+	if !v.excludeOwn.Value {
+		t.Error("Aufnahme ohne eigene Sprachausgabe nicht geladen")
 	}
 	if opts := v.windowOptions(); len(opts) < 3 {
 		t.Error("Fensteroptionen fehlen")
@@ -293,6 +302,7 @@ func TestSpeechInfo(t *testing.T) {
 	}{
 		{clientcore.State{Speech: clientcore.SpeechState{Blocked: "Rückkopplung"}}, "Rückkopplung"},
 		{clientcore.State{Speech: clientcore.SpeechState{Active: true}}, "läuft"},
+		{clientcore.State{Speech: clientcore.SpeechState{Active: true, OwnExcluded: true}}, "alle Ausgabegeräte"},
 		{clientcore.State{Running: true, Config: clientcore.Config{Speech: clientcore.SpeechConfig{Enabled: true}}}, "keine Sprachausgabe"},
 		{clientcore.State{}, "nach dem Verbinden"},
 		{clientcore.State{Speech: clientcore.SpeechState{Voices: []string{"deutsch"}}}, "Kopfhörer"},

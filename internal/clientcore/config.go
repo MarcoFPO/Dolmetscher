@@ -23,6 +23,8 @@ type Config struct {
 	Transcript TranscriptConfig `json:"transcript"`
 	Window     WindowConfig     `json:"window"`
 	Speech     SpeechConfig     `json:"speech"`
+
+	ExcludeOwn bool `json:"exclude_own"` // experimentell, nur Windows: Aufnahme ohne die eigene Sprachausgabe
 }
 
 // WindowConfig gehört zum Fenster-Client (Variante B). Gio kennt keine Fensterposition, daher nur die Größe.
