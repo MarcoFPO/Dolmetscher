@@ -3,6 +3,7 @@ package clientcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,59 @@ func TestConnectionLostReconnects(t *testing.T) {
 	e.Start(Config{Server: fs.url()})
 	waitFor(t, "Wiederverbindung", func() bool { fs.mu.Lock(); defer fs.mu.Unlock(); return fs.conns >= 2 })
 	e.Stop(proto.StopBenutzer)
+}
+
+// Die Wartezeit wächst bei „belegt“ und sofortigen Abbrüchen und beginnt nach einer stabilen Sitzung von vorn.
+func TestBackoffResetsAfterStableSession(t *testing.T) {
+	const minWait, maxWait = 10 * time.Millisecond, 500 * time.Millisecond
+	endStable := make(chan struct{})
+	fs := newFakeServer(t, nil)
+	t.Cleanup(func() { close(endStable) }) // läuft vor dem Schließen des Testservers, auch im Fehlerfall
+	fs.handle = func(n int, c *websocket.Conn, _ proto.Msg) {
+		ctx := context.Background()
+		if n == 2 { // lange verbunden, aber nie bereit: zählt nicht als stabile Sitzung
+			time.Sleep(maxWait)
+			_ = wsjson.Write(ctx, c, proto.Msg{Type: proto.TypeBusy, Message: "belegt"})
+			return
+		}
+		_ = wsjson.Write(ctx, c, proto.Msg{Type: proto.TypeReady, Session: fmt.Sprintf("s%d", n)})
+		switch n {
+		case 1, 4: // sofortiger Abbruch
+		case 3:
+			<-endStable
+		default:
+			fs.serve(ctx, c, nil)
+		}
+	}
+	e := newTestEngine(t, &fakeSource{})
+	e.opt.MinBackoff, e.opt.MaxBackoff = minWait, maxWait
+	events, unsub := e.Subscribe()
+	defer unsub()
+
+	e.Start(Config{Server: fs.url()})
+	// Erst ab der Anzeige beim Client messen, dann stand die Sitzung dort sicher mindestens maxWait lang.
+	waitFor(t, "dritte Verbindung läuft", func() bool { return strings.Contains(e.State().Detail, "Sitzung s3") })
+	time.Sleep(maxWait)
+	endStable <- struct{}{}
+	waitFor(t, "fünfte Verbindung läuft", func() bool { return strings.Contains(e.State().Detail, "Sitzung s5") })
+	e.Stop(proto.StopBenutzer)
+
+	var waits []string
+	for done := false; !done; {
+		select {
+		case ev := <-events:
+			if st, ok := ev.Data.(StatusData); ok && st.Status == "getrennt" {
+				_, wait, _ := strings.Cut(st.Detail, "neuer Versuch in ")
+				waits = append(waits, wait)
+			}
+		default:
+			done = true
+		}
+	}
+	// Abbruch, belegt, stabile Sitzung (zurückgesetzt), Abbruch
+	if got := strings.Join(waits, " "); got != "10ms 20ms 10ms 20ms" {
+		t.Errorf("Wartezeiten = %s, erwartet 10ms 20ms 10ms 20ms", got)
+	}
 }
 
 func TestServerErrorStopsWithoutRetry(t *testing.T) {

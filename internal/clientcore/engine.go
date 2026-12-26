@@ -92,6 +92,7 @@ type Options struct {
 	CaptureDevices  func() ([]audio.Device, error)
 	NewOutput       func(device string) audio.Output
 	PlaybackDevices func() ([]audio.Device, error)
+	MinBackoff      time.Duration // erste Wartezeit zwischen Verbindungsversuchen, Vorgabe 1 s
 	MaxBackoff      time.Duration // längste Wartezeit zwischen Verbindungsversuchen, Vorgabe 15 s
 }
 
@@ -121,6 +122,9 @@ func New(opt Options) *Engine {
 	}
 	if opt.Version == "" {
 		opt.Version = "dev"
+	}
+	if opt.MinBackoff == 0 {
+		opt.MinBackoff = time.Second
 	}
 	if opt.MaxBackoff == 0 {
 		opt.MaxBackoff = 15 * time.Second
@@ -352,16 +356,21 @@ func (e *Engine) loop(ctx context.Context, c Config) {
 		tr.close()
 	}()
 
-	backoff := min(time.Second, e.opt.MaxBackoff)
+	minBackoff := min(e.opt.MinBackoff, e.opt.MaxBackoff)
+	backoff := minBackoff
 	for ctx.Err() == nil {
 		e.setStatus("verbinde", c.Server)
-		retry, err := e.session(ctx, c, audioCh)
+		var ready time.Time
+		retry, err := e.session(ctx, c, audioCh, &ready)
 		if ctx.Err() != nil {
 			return
 		}
 		if !retry {
 			e.setStatus("fehler", err.Error())
 			return
+		}
+		if !ready.IsZero() && time.Since(ready) >= e.opt.MaxBackoff { // Sitzung war stabil: wieder von vorn
+			backoff = minBackoff
 		}
 		e.setStatus("getrennt", fmt.Sprintf("%v – neuer Versuch in %s", err, backoff))
 		select {
@@ -374,7 +383,8 @@ func (e *Engine) loop(ctx context.Context, c Config) {
 }
 
 // session führt eine Verbindung; retry=false bei Fehlern, die ein neuer Versuch nicht behebt.
-func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte) (retry bool, err error) {
+// ready bekommt den Zeitpunkt, ab dem die Sitzung stand (bleibt leer, wenn der Server sie nicht angenommen hat).
+func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte, ready *time.Time) (retry bool, err error) {
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	conn, _, err := websocket.Dial(dctx, c.Server, nil)
 	cancel()
@@ -404,6 +414,7 @@ func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte) (
 	default:
 		return false, fmt.Errorf("Server: %s", hello.Message)
 	}
+	*ready = time.Now()
 	e.setStatus("läuft", "verbunden, Sitzung "+hello.Session)
 	e.transcriptErr(e.transcriptOf().connected(hello.Session, time.Now()))
 	if want && !e.speechReady(c, want, hello.Speech) && hello.Speech != nil && hello.Speech.Available {
