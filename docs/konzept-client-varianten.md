@@ -16,7 +16,8 @@ Den aktuellen Stand beschreibt die [README](../README.md). Den Stand zu Abschnit
 | C | **Mitschrift**: den Text lokal als Log-Datei speichern | neu, in A und B |
 | D | **Sprachausgabe**: den deutschen Text als Audio über ein **wählbares Ausgabegerät** ausgeben | neu, in A und B |
 
-Unverändert gilt: eine WebSocket-Verbindung je Client, eine Sitzung gleichzeitig, Eingangssprache beliebig, Ausgabe Deutsch.
+Unverändert gilt: eine WebSocket-Verbindung je Client, eine Sitzung gleichzeitig, Eingangssprache beliebig, Ausgabe Deutsch
+(später erweitert: Die Zielsprache ist wählbar, Vorgabe Deutsch, siehe README).
 
 ## 2. Ausgangslage (geprüft am 2026-12-21)
 

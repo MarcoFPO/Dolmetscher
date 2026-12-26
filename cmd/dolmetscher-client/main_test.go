@@ -12,6 +12,7 @@ import (
 
 	"dolmetscher/internal/audio"
 	"dolmetscher/internal/clientcore"
+	"dolmetscher/proto"
 )
 
 func newUI(t *testing.T) (*webUI, *httptest.Server, chan struct{}) {
@@ -172,15 +173,15 @@ func TestViewHandlerIsReadOnly(t *testing.T) {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
 	}
-	for _, p := range []string{"/api/start", "/api/stop", "/api/quit", "/api/config", "/api/clear"} {
+	for _, p := range []string{"/api/start", "/api/stop", "/api/quit", "/api/config", "/api/clear", "/api/target"} {
 		r, _ := http.Post(view.URL+p, "application/json", strings.NewReader("{}"))
 		r.Body.Close()
 		if r.StatusCode < 400 {
 			t.Errorf("Anzeige erlaubt %s (%d)", p, r.StatusCode)
 		}
 	}
-	if pe := publicEntries([]clientcore.Entry{{Seq: 1, Text: "a", Original: "geheim"}}); pe[0].Original != "" {
-		t.Error("Originaltext in der Anzeige")
+	if pe := publicEntries([]clientcore.Entry{{Seq: 1, Text: "a", Original: "geheim", Lang: "en"}}); pe[0].Original != "" || pe[0].Lang != "en" {
+		t.Errorf("Anzeige: %+v", pe[0])
 	}
 }
 
@@ -266,5 +267,33 @@ func TestSpeechEndpoints(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != http.StatusBadRequest {
 		t.Errorf("ungültiges JSON: %d", r.StatusCode)
+	}
+}
+
+func TestTargetEndpoint(t *testing.T) {
+	u, srv, _ := newUI(t)
+	post := func(path, body string) (int, clientcore.State) {
+		r, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var st clientcore.State
+		_ = json.NewDecoder(r.Body).Decode(&st)
+		return r.StatusCode, st
+	}
+	if st := u.e.State(); st.Target.Wanted != "de" || len(st.Target.Languages) != len(proto.Languages) {
+		t.Errorf("vor dem ersten Verbinden: %+v", st.Target)
+	}
+	if code, st := post("/api/target", `{"target_lang":"pl"}`); code != 200 || st.Target.Wanted != "pl" || st.Target.WantedName != "Polnisch" || st.Config.TargetLang != "pl" {
+		t.Errorf("Polnisch: %d %+v", code, st.Target)
+	}
+	for _, body := range []string{`{"target_lang":"xx"}`, `{}`, `kaputt`} {
+		if code, _ := post("/api/target", body); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", body, code)
+		}
+	}
+	if c := clientcore.LoadConfig(u.e.Dir()); c.TargetLang != "pl" {
+		t.Errorf("gespeichert: %q", c.TargetLang)
 	}
 }

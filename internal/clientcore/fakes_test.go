@@ -62,6 +62,7 @@ type fakeServer struct {
 	hellos []proto.Msg
 	stops  []proto.Msg
 	speech []proto.Msg // Umschaltungen der Sprachausgabe
+	target []string    // Umschaltungen der Zielsprache
 	audio  int         // empfangene Audio-Bytes
 	conns  int
 	handle func(n int, c *websocket.Conn, hello proto.Msg) // n = Nummer der Verbindung ab 1
@@ -109,6 +110,12 @@ func (f *fakeServer) serve(ctx context.Context, c *websocket.Conn, onStop func()
 		if json.Unmarshal(data, &m) == nil && m.Type == proto.TypeSpeech {
 			f.mu.Lock()
 			f.speech = append(f.speech, m)
+			f.mu.Unlock()
+			continue
+		}
+		if m.Type == proto.TypeTargetLang {
+			f.mu.Lock()
+			f.target = append(f.target, m.TargetLang)
 			f.mu.Unlock()
 			continue
 		}

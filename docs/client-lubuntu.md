@@ -1,7 +1,7 @@
 # Dolmetscher-Client unter Lubuntu installieren
 
 Der Client nimmt den Lautsprecher-Ton des Rechners auf, schickt ihn an den KI-Server und zeigt die
-deutsche Übersetzung im Browser an. Überblick und Server-Seite: [../README.md](../README.md).
+Übersetzung (Vorgabe Deutsch) im Browser an. Überblick und Server-Seite: [../README.md](../README.md).
 
 > Stand 2026-12-21, Client 0.4.0. Auf einem echten Lubuntu-Rechner sind die Clients noch **nicht getestet**.
 > Geprüft an den Programmen selbst: brauchen glibc ≥ 2.34 (Lubuntu 22.04 und 24.04 erfüllen das) und laden
@@ -38,7 +38,8 @@ zweites Mal, öffnet sich nur die laufende Instanz erneut.
 ## 4. In der Oberfläche einstellen
 - **Server:** Die vom KI-Server heruntergeladenen Clients bringen die Adresse als Vorgabe mit, das bleibt so. Clients aus den GitHub-Releases fragen beim ersten Start danach: `ws://SERVER:8090/ws`.
 - **Quelle:** ein Eintrag **„Monitor of …“** für das Wiedergabegerät, über das der Ton läuft. Monitor-Quellen stehen oben, die erste ist vorausgewählt.
-- **Start** klicken. Die deutsche Übersetzung erscheint satzweise. Die Sprache erkennt der Server automatisch.
+- **Zielsprache:** Vorgabe ist Deutsch. Die Auswahl gilt ab dem nächsten Satz, auch während der Übersetzung. Sprachen mit „(nur Text)“ werden nicht vorgelesen.
+- **Start** klicken. Die Übersetzung erscheint satzweise. Die gesprochene Sprache erkennt der Server automatisch.
 
 Einstellungen und Log liegen unter `~/.config/dolmetscher/` (`config.json`, `client.log`).
 
@@ -52,7 +53,7 @@ wget http://$SERVER:8090/download/dolmetscher-fenster-linux-amd64
 wget -qO- http://$SERVER:8090/download/SHA256SUMS | grep fenster-linux | sha256sum -c
 chmod +x dolmetscher-fenster-linux-amd64 && ./dolmetscher-fenster-linux-amd64
 ```
-Quelle und Server stellt man über ⚙ ein. Im Startmenü-Eintrag unten dann `dolmetscher-fenster-linux-amd64` eintragen.
+Quelle und Server stellt man über ⚙ ein, die Zielsprache über den Sprachknopf (`DE`) oder F4. Im Startmenü-Eintrag unten dann `dolmetscher-fenster-linux-amd64` eintragen.
 
 ## 5. Optional: Eintrag im Startmenü und Autostart
 ```sh
@@ -61,7 +62,7 @@ cat > ~/.local/share/applications/dolmetscher.desktop <<EOF
 [Desktop Entry]
 Type=Application
 Name=Dolmetscher
-Comment=Lautsprecher-Ton live ins Deutsche übersetzen
+Comment=Lautsprecher-Ton live übersetzen
 Exec=$HOME/.local/bin/dolmetscher-client-linux-amd64
 Terminal=false
 Categories=AudioVideo;Utility;
@@ -72,12 +73,12 @@ Soll der Client beim Anmelden starten:
 mkdir -p ~/.config/autostart && cp ~/.local/share/applications/dolmetscher.desktop ~/.config/autostart/
 ```
 
-## 6. Optional: Sprachausgabe (deutsche Übersetzung vorlesen)
+## 6. Optional: Sprachausgabe (Übersetzung vorlesen)
 Ab Client und Server 0.4.0 kann der Client die Übersetzung zusätzlich vorlesen. Eingeschaltet wird das in
 der Kopfzeile neben der Auswahl **Ausgabe** mit „vorlesen“. Lautstärke und Stimme stehen in den Einstellungen unter
 **Sprachausgabe**. Jede Änderung wirkt sofort.
 
-**Wichtig – Rückkopplung:** Der Client schneidet die Lautsprecher-Ausgabe mit. Würde er die deutsche Ansage über
+**Wichtig – Rückkopplung:** Der Client schneidet die Lautsprecher-Ausgabe mit. Würde er die Ansage über
 denselben Lautsprecher ausgeben, käme sie wieder in die Aufnahme und würde erneut „übersetzt“. Deshalb **sperrt** der
 Client die Sprachausgabe, wenn das Ausgabegerät das mitgeschnittene Gerät ist. Das gilt auch, wenn
 „Standardgerät“ gewählt ist und dieses das mitgeschnittene Gerät ist. Es gibt zwei saubere Wege:
@@ -86,7 +87,7 @@ Client die Sprachausgabe, wenn das Ausgabegerät das mitgeschnittene Gerät ist.
 
 **b) Eigenes virtuelles Gerät für die Quelle (ein Lautsprecher reicht).** Das Programm, dessen Ton übersetzt werden
 soll (Browser, Videoplayer), spielt auf ein virtuelles Gerät „Dolmetscher-Quelle“. Der Client schneidet nur dieses
-Gerät mit, die deutsche Ansage läuft über den normalen Lautsprecher. Den Originalton hört man auf Wunsch über eine
+Gerät mit, die Ansage läuft über den normalen Lautsprecher. Den Originalton hört man auf Wunsch über eine
 Schleife trotzdem mit.
 ```sh
 # virtuelles Gerät anlegen (PulseAudio und PipeWire mit pipewire-pulse)
@@ -119,6 +120,8 @@ nächsten Abmeldung. Damit sie dauerhaft bleiben, kommen die beiden `pactl`-Zeil
 | Sprachausgabe „gesperrt“ | Ausgabe- und Aufnahmegerät sind dasselbe (Rückkopplung). Ein anderes Ausgabegerät wählen, siehe Abschnitt 6. |
 | Sprachausgabe stumm | `pavucontrol` → Wiedergabe: Lautstärke des Clients prüfen. Läuft sie, aber der Server bietet keine an, steht das in den Einstellungen. |
 | Sätze „nicht vorgelesen“ | Die Ansage lag mehr als 15 s zurück, ältere Sätze wurden übersprungen, damit sie aktuell bleibt. |
+| Kästchen statt Schrift (Chinesisch, Japanisch, Koreanisch) | Es fehlt eine passende Schrift: `sudo apt install fonts-noto-cjk`, danach den Client neu starten. |
+| „Der Server ist älter und kann nur Deutsch“ | Der KI-Server kennt die Auswahl der Zielsprache noch nicht. Übersetzt wird ins Deutsche, die gewählte Sprache bleibt gespeichert. |
 | „belegt“ | Ein anderer Client übersetzt gerade, es ist nur eine Sitzung gleichzeitig möglich. Der Client versucht es selbst erneut. |
 | Keine Verbindung | `curl http://$SERVER:8090/health` muss `ok frei` oder `ok belegt` liefern. |
 | Programm startet nicht | `~/.config/dolmetscher/client.log` lesen. Bei „GLIBC_2.34 not found“ ist das System zu alt. |

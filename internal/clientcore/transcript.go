@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"dolmetscher/proto"
 )
 
 // TranscriptConfig steuert die lokale Mitschrift (eine Datei je Sitzung).
@@ -44,6 +46,7 @@ type transcript struct {
 	txt     *os.File
 	jsonl   *os.File
 	session string
+	lang    string // Sprache der zuletzt geschriebenen Sätze (.txt)
 	paths   []string
 }
 
@@ -57,7 +60,7 @@ func openTranscript(c TranscriptConfig, confDir string, h TranscriptHeader) (*tr
 		return nil, fmt.Errorf("Mitschrift: %w", err)
 	}
 	base := filepath.Join(dir, "dolmetscher-"+h.Start.Format("20060102-150405"))
-	t := &transcript{}
+	t := &transcript{lang: proto.DefaultLang}
 	open := func(ext string) (*os.File, error) {
 		p := base + ext
 		for i := 2; fileExists(p); i++ { // zwei Starts in derselben Sekunde
@@ -116,7 +119,8 @@ func (t *transcript) connected(session string, at time.Time) error {
 	return nil
 }
 
-// add schreibt eine Übersetzung.
+// add schreibt eine Übersetzung. In der .txt steht die Zielsprache in einer eigenen Zeile, sobald sie wechselt;
+// ohne Angabe ist es Deutsch.
 func (t *transcript) add(en Entry, at time.Time) error {
 	if t == nil {
 		return nil
@@ -126,6 +130,10 @@ func (t *transcript) add(en Entry, at time.Time) error {
 	var errs []error
 	if t.txt != nil {
 		line := en.Time + "  " + oneLine(en.Text) + "\n"
+		if en.Lang != t.lang {
+			line = fmt.Sprintf("# %s Zielsprache %s (%s)\n", en.Time, languageName(nil, en.Lang), en.Lang) + line
+			t.lang = en.Lang
+		}
 		if en.Original != "" {
 			line += "          [Original] " + oneLine(en.Original) + "\n"
 		}
@@ -133,7 +141,7 @@ func (t *transcript) add(en Entry, at time.Time) error {
 	}
 	if t.jsonl != nil {
 		rec := map[string]any{"ts": at.Format(time.RFC3339Nano), "seq": en.Seq, "text": en.Text,
-			"latency_ms": en.LatencyMs, "audio_ms": en.AudioMs, "sitzung": t.session}
+			"latency_ms": en.LatencyMs, "audio_ms": en.AudioMs, "sitzung": t.session, "zielsprache": en.Lang}
 		if en.Original != "" {
 			rec["original"] = en.Original
 		}

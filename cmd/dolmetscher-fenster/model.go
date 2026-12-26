@@ -7,6 +7,7 @@ import (
 
 	"dolmetscher/internal/audio"
 	"dolmetscher/internal/clientcore"
+	"dolmetscher/proto"
 )
 
 // Grenzen und Vorgaben der Schriftgröße (sp).
@@ -117,6 +118,38 @@ func outputLabel(st clientcore.State, narrow bool) (label string, warn bool) {
 	return "♪ " + shorten(name, 14), warn
 }
 
+// targetLabel beschriftet den Knopf der Zielsprache in der Kopfzeile; warn = es gibt einen Hinweis dazu.
+func targetLabel(t clientcore.TargetState, narrow bool) (label string, warn bool) {
+	if narrow {
+		return strings.ToUpper(shorten(t.Wanted, 3)), t.Hint != ""
+	}
+	return "→ " + shorten(t.WantedName, 14), t.Hint != ""
+}
+
+// targetChoices liefert die Zielsprachen zur Auswahl. Eine gewählte, die der Server nicht kennt, bleibt sichtbar.
+func targetChoices(t clientcore.TargetState) []choice {
+	var out []choice
+	for _, l := range t.Languages {
+		label := l.Name
+		if !l.Speech {
+			label += " (nur Text)"
+		}
+		out = append(out, choice{l.Code, label})
+	}
+	if _, ok := proto.FindLanguage(t.Languages, t.Wanted); !ok {
+		out = append(out, choice{t.Wanted, t.WantedName + " (kann der Server nicht)"})
+	}
+	return out
+}
+
+// targetInfo erklärt den Zustand bei der Auswahl der Zielsprache.
+func targetInfo(t clientcore.TargetState) string {
+	if t.Hint != "" {
+		return t.Hint
+	}
+	return "Zielsprache, gilt ab dem nächsten Satz. „Nur Text“: wird nicht vorgelesen."
+}
+
 // speechInfo erklärt den Zustand der Sprachausgabe bei der Geräteauswahl.
 func speechInfo(st clientcore.State) string {
 	switch {
@@ -124,6 +157,8 @@ func speechInfo(st clientcore.State) string {
 		return st.Speech.Blocked
 	case clientcore.OutputMissing(st.Config.Speech.Device, st.OutputDevices):
 		return clientcore.OutputMissingNotice
+	case st.Speech.Active && st.Target.Hint != "":
+		return st.Target.Hint
 	case st.Speech.OwnExcluded:
 		return "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
 	case st.Speech.Active:

@@ -69,7 +69,7 @@ func TestOutputReachableInSmallestWindow(t *testing.T) {
 	u.st.Running, u.st.Notice = true, "Hinweis"
 	for _, u.st.Status = range []string{"verbinde", "getrennt", "gestoppt", "fehler", "läuft"} {
 		frame(u, r, w, h)
-		for _, l := range []string{"♪", "⚙", "Stopp"} {
+		for _, l := range []string{"DE", "♪", "⚙", "Stopp"} {
 			if b, ok := find(r, l); !ok || b.Empty() || !b.In(image.Rect(0, 0, w, h)) || b.Dy() > 35 { // höher = umbrochen
 				t.Errorf("%s: %q liegt nicht richtig im Fenster: %v", u.st.Status, l, b)
 			}

@@ -69,6 +69,7 @@ type fakeTTSServer struct {
 	*httptest.Server
 	mu     sync.Mutex
 	voices []string // Stimmen der Anfragen
+	langs  []string // Feld "language" der Anfragen, "-" = nicht gesetzt
 	delay  time.Duration
 	fail   bool
 	failIn string // nur Sätze mit diesem Text schlagen fehl
@@ -84,10 +85,17 @@ func fakeTTS() *fakeTTSServer {
 		case "/v1/audio/voices":
 			fmt.Fprint(w, `{"object":"list","data":[{"id":"deutsch"},{"id":"deutsch2"},{"id":"voice-clone"}]}`)
 		case "/v1/audio/speech":
-			var req struct{ Voice, Input string }
+			var req struct {
+				Voice, Input string
+				Language     *string
+			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
+			lang := "-"
+			if req.Language != nil {
+				lang = *req.Language
+			}
 			f.mu.Lock()
-			f.voices = append(f.voices, req.Voice)
+			f.voices, f.langs = append(f.voices, req.Voice), append(f.langs, lang)
 			delay, fail, chunks, size := f.delay, f.fail || (f.failIn != "" && strings.Contains(req.Input, f.failIn)), f.chunks, f.size
 			f.mu.Unlock()
 			if chunks == 0 {
@@ -359,13 +367,13 @@ func TestSpeakerQueueFull(t *testing.T) {
 	s.sendHook = func(m proto.Msg) { mu.Lock(); sent = append(sent, m); mu.Unlock() }
 	sp := &speaker{s: s, voices: []string{"deutsch"}, q: make(chan speechJob, cfg.ttsQueue), voice: "deutsch"}
 	sp.set(proto.Speech{Enabled: true, SampleRate: 16000}) // falsche Abtastrate: bleibt aus
-	sp.enqueue(1, "a")
+	sp.enqueue(1, "a", proto.Languages[0])
 	if len(sp.q) != 0 {
 		t.Error("trotz falscher Abtastrate eingereiht")
 	}
 	sp.set(proto.Speech{Enabled: true})
-	sp.enqueue(1, "a")
-	sp.enqueue(2, "b") // Schlange voll
+	sp.enqueue(1, "a", proto.Languages[0])
+	sp.enqueue(2, "b", proto.Languages[0]) // Schlange voll
 	mu.Lock()
 	if len(sent) != 1 || sent[0].Type != proto.TypeSpeechEnd || sent[0].Seq != 2 || !sent[0].Skipped {
 		t.Errorf("gesendet: %+v", sent)
@@ -377,7 +385,7 @@ func TestSpeakerQueueFull(t *testing.T) {
 	if len(sp.q) != 0 || !sp.closed.Load() {
 		t.Error("Schlange nach Sitzungsende nicht geleert")
 	}
-	sp.enqueue(3, "c")
+	sp.enqueue(3, "c", proto.Languages[0])
 	if len(sp.q) != 0 {
 		t.Error("nach Sitzungsende eingereiht")
 	}

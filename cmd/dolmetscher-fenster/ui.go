@@ -57,6 +57,13 @@ type ui struct {
 	outBtn  widget.Clickable
 	outBack widget.Clickable
 
+	// Auswahl der Zielsprache (eigene Ansicht, über den Sprachknopf oder F4)
+	target   bool
+	langList widget.List
+	langBtn  widget.Clickable
+	langBack widget.Clickable
+	lang     widget.Enum
+
 	// Einstellungen
 	settings   bool
 	setList    widget.List
@@ -95,6 +102,7 @@ func newUI(e *clientcore.Engine, block string) *ui {
 	u.list.ScrollToEnd = true
 	u.setList.Axis = layout.Vertical
 	u.outList.Axis = layout.Vertical
+	u.langList.Axis = layout.Vertical
 	u.server.SingleLine = true
 	u.trDir.SingleLine = true
 	u.loadSettings()
@@ -234,6 +242,7 @@ func (u *ui) handleKeys(gtx layout.Context) {
 			key.Filter{Name: "0", Required: key.ModShortcut},
 			key.Filter{Name: key.NameF2},
 			key.Filter{Name: key.NameF3},
+			key.Filter{Name: key.NameF4},
 		)
 		if !ok {
 			return
@@ -253,7 +262,12 @@ func (u *ui) handleKeys(gtx layout.Context) {
 			u.showHeader.Value = !u.showHeader.Value
 		case key.NameF3:
 			if u.output = !u.output && !u.settings; u.output {
+				u.target = false
 				u.loadSpeech()
+			}
+		case key.NameF4:
+			if u.target = !u.target && !u.settings; u.target {
+				u.output = false
 			}
 		}
 	}
@@ -275,6 +289,12 @@ func (u *ui) layout(gtx layout.Context) layout.Dimensions {
 	}
 	if u.output {
 		return u.layoutOutput(gtx)
+	}
+	if u.langBtn.Clicked(gtx) {
+		u.target = true
+	}
+	if u.target {
+		return u.layoutTarget(gtx)
 	}
 	st := u.state()
 	if u.start.Clicked(gtx) && u.block == "" {
@@ -324,9 +344,9 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 				if u.block != "" {
 					detail = u.block
 				}
-				narrow, space := gtx.Constraints.Max.X < gtx.Dp(480), unit.Dp(6)
+				narrow, space, pad := gtx.Constraints.Max.X < gtx.Dp(480), unit.Dp(6), unit.Dp(8)
 				if narrow {
-					space = 2
+					space, pad = 2, 4
 				}
 				wide := func(w layout.Widget) layout.FlexChild { // im schmalen Fenster weglassen
 					if narrow {
@@ -340,6 +360,11 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 					outColor = colWarn
 				} else if st.Speech.Active {
 					outColor = colBlue
+				}
+				langLabel, langWarn := targetLabel(st.Target, narrow)
+				langColor := colMuted
+				if langWarn {
+					langColor = colWarn
 				}
 				gap := layout.Rigid(layout.Spacer{Width: space}.Layout)
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -359,14 +384,15 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 					gap,
 					wide(func(gtx layout.Context) layout.Dimensions { return meter(gtx, levelFraction(st.Level)) }),
 					wide(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(u.colorButton(&u.outBtn, outLabel, outColor)),
+					layout.Rigid(u.colorButton(&u.langBtn, langLabel, langColor, pad)),
+					layout.Rigid(u.colorButton(&u.outBtn, outLabel, outColor, pad)),
 					wide(u.smallButton(&u.smaller, "A−")),
 					wide(u.smallButton(&u.bigger, "A+")),
-					layout.Rigid(u.smallButton(&u.gear, "⚙")),
+					layout.Rigid(u.colorButton(&u.gear, "⚙", color.NRGBA{A: 0xff}, pad)),
 					gap,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						b := material.Button(u.th, &u.start, label)
-						b.Inset = layout.Inset{Top: 6, Bottom: 6, Left: 12, Right: 12}
+						b.Inset = layout.Inset{Top: 6, Bottom: 6, Left: pad + 4, Right: pad + 4}
 						if u.block != "" {
 							gtx = gtx.Disabled()
 						}
@@ -378,15 +404,15 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 }
 
 func (u *ui) smallButton(c *widget.Clickable, txt string) layout.Widget {
-	return u.colorButton(c, txt, color.NRGBA{A: 0xff})
+	return u.colorButton(c, txt, color.NRGBA{A: 0xff}, 8)
 }
 
-func (u *ui) colorButton(c *widget.Clickable, txt string, fg color.NRGBA) layout.Widget {
+func (u *ui) colorButton(c *widget.Clickable, txt string, fg color.NRGBA, pad unit.Dp) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		b := material.Button(u.th, c, txt)
 		b.Background = colLine
 		b.Color = fg
-		b.Inset = layout.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}
+		b.Inset = layout.Inset{Top: 4, Bottom: 4, Left: pad, Right: pad}
 		return layout.Inset{Left: 2}.Layout(gtx, b.Layout)
 	}
 }
@@ -447,6 +473,7 @@ func (u *ui) layoutEntries(gtx layout.Context, st clientcore.State) layout.Dimen
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return material.List(u.th, &u.list).Layout(gtx, len(st.Entries), func(gtx layout.Context, i int) layout.Dimensions {
 				en := st.Entries[i]
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X // volle Breite, sonst rückt der Stack kurze Sätze nach rechts
 				body := func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return u.layoutEntry(gtx, en)
@@ -474,6 +501,7 @@ func (u *ui) layoutEntries(gtx layout.Context, st clientcore.State) layout.Dimen
 func (u *ui) layoutEntry(gtx layout.Context, en clientcore.Entry) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Locale.Language = en.Lang // Schriften mit mehreren Glyphenformen (z. B. Chinesisch/Japanisch) wählen danach
 			l := material.Label(u.th, unit.Sp(u.font), en.Text)
 			return l.Layout(gtx)
 		}),
@@ -536,6 +564,39 @@ func (u *ui) layoutOutput(gtx layout.Context) layout.Dimensions {
 	}
 	return layout.UniformInset(unit.Dp(6)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return material.List(th, &u.outList).Layout(gtx, len(ws), func(gtx layout.Context, i int) layout.Dimensions { return ws[i](gtx) })
+	})
+}
+
+// layoutTarget ist die Auswahl der Zielsprache, aus demselben Grund wie layoutOutput über das ganze Fenster.
+func (u *ui) layoutTarget(gtx layout.Context) layout.Dimensions {
+	if u.langBack.Clicked(gtx) {
+		u.target = false
+	}
+	if u.lang.Update(gtx) {
+		code := u.lang.Value
+		go func() { _ = u.e.SetTargetLang(code) }() // Netz: nicht im UI-Thread
+	} else {
+		u.lang.Value = u.state().Target.Wanted
+	}
+	st, th := u.state(), u.th
+	ws := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{}.Layout(gtx, layout.Rigid(u.smallButton(&u.langBack, "← Zurück")))
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			l := material.Caption(th, targetInfo(st.Target))
+			l.Color = colMuted
+			if st.Target.Hint != "" {
+				l.Color = colWarn
+			}
+			return l.Layout(gtx)
+		},
+	}
+	for _, c := range targetChoices(st.Target) {
+		ws = append(ws, material.RadioButton(th, &u.lang, c.key, c.label).Layout)
+	}
+	return layout.UniformInset(unit.Dp(6)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return material.List(th, &u.langList).Layout(gtx, len(ws), func(gtx layout.Context, i int) layout.Dimensions { return ws[i](gtx) })
 	})
 }
 

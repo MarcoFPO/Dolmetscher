@@ -140,11 +140,32 @@ func (e *Engine) setSessionSpeech(sc SpeechConfig) {
 	e.mu.Unlock()
 }
 
-// speechBegin startet die Sprachausgabe einer neuen Verbindung. sent ist die Anforderung aus dem hello, info die
-// Antwort des Servers. Hat SetSpeech seit dem hello etwas geändert, gilt das Neue.
-func (e *Engine) speechBegin(ctx context.Context, c Config, conn *websocket.Conn, sent, info *proto.Speech) {
+// connBegin übernimmt eine neue Verbindung: sent ist das hello, ready die Antwort des Servers.
+func (e *Engine) connBegin(ctx context.Context, c Config, conn *websocket.Conn, sent, ready proto.Msg) {
 	e.spMu.Lock()
 	defer e.spMu.Unlock()
+	e.targetBegin(ctx, conn, sent.TargetLang, ready)
+	e.speechBegin(ctx, c, conn, sent.Speech, ready.Speech)
+	e.mu.Lock()
+	e.conn = conn
+	e.mu.Unlock()
+}
+
+// connFinish räumt am Ende einer Verbindung auf und schließt die Sprachausgabe.
+func (e *Engine) connFinish() {
+	e.spMu.Lock()
+	defer e.spMu.Unlock()
+	e.mu.Lock()
+	e.conn = nil
+	e.mu.Unlock()
+	e.stopOutput()
+	e.targetFinish()
+}
+
+// speechBegin startet die Sprachausgabe einer neuen Verbindung. sent ist die Anforderung aus dem hello, info die
+// Antwort des Servers. Hat SetSpeech seit dem hello etwas geändert, gilt das Neue.
+// Nur mit gesperrtem spMu aufrufen.
+func (e *Engine) speechBegin(ctx context.Context, c Config, conn *websocket.Conn, sent, info *proto.Speech) {
 	c.Speech = e.sessionSpeech()
 	on := e.speechReady(c, e.wantSpeech(c), info)
 	if info != nil && info.Available && (on != sent.Enabled || on && c.Speech.Voice != sent.Voice) {
@@ -154,19 +175,7 @@ func (e *Engine) speechBegin(ctx context.Context, c Config, conn *websocket.Conn
 			Speech: &proto.Speech{Enabled: on, Voice: c.Speech.Voice, SampleRate: proto.SampleRate}})
 		cancel()
 	}
-	e.mu.Lock()
-	e.conn = conn
-	e.mu.Unlock()
-}
-
-// speechFinish schließt die Sprachausgabe am Ende einer Verbindung.
-func (e *Engine) speechFinish() {
-	e.spMu.Lock()
-	defer e.spMu.Unlock()
-	e.mu.Lock()
-	e.conn = nil
-	e.mu.Unlock()
-	e.stopOutput()
+	e.setSpeechOn(on)
 }
 
 // startOutput öffnet das Ausgabegerät (falls nicht schon offen); ein anderes offenes wird vorher geschlossen.
@@ -272,6 +281,7 @@ func (e *Engine) SetSpeech(sc SpeechConfig) error {
 		Speech: &proto.Speech{Enabled: on && available, Voice: sc.Voice, SampleRate: proto.SampleRate}}); werr != nil {
 		log.Printf("Sprachausgabe umschalten: %v", werr)
 	}
+	e.setSpeechOn(on && available)
 	return err
 }
 

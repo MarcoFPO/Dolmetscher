@@ -1,5 +1,5 @@
 [Unit]
-Description=Dolmetscher – Live-Übersetzung ins Deutsche (WebSocket :8090)
+Description=Dolmetscher – Live-Übersetzung der Lautsprecher-Ausgabe (WebSocket :8090)
 After=network-online.target gufo.service gufo-asr.service gufo-tts.service
 Wants=network-online.target gufo-asr.service gufo-tts.service
 

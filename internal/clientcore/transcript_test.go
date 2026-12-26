@@ -46,10 +46,10 @@ func TestTranscriptTextAndJSONL(t *testing.T) {
 	if err := tr.connected("sess-1", t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.add(Entry{Seq: 1, Time: "20:15:30", Text: "Guten  Abend.\nZweite Zeile", Original: "Bonsoir.", LatencyMs: 300, AudioMs: 1200}, t0); err != nil {
+	if err := tr.add(Entry{Seq: 1, Time: "20:15:30", Lang: "de", Text: "Guten  Abend.\nZweite Zeile", Original: "Bonsoir.", LatencyMs: 300, AudioMs: 1200}, t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.add(Entry{Seq: 2, Time: "20:15:31", Text: "Ohne Original."}, t0); err != nil {
+	if err := tr.add(Entry{Seq: 2, Time: "20:15:31", Lang: "de", Text: "Ohne Original."}, t0); err != nil {
 		t.Fatal(err)
 	}
 	tr.close()

@@ -1,5 +1,5 @@
 // dolmetscher-server: nimmt einen Audiostrom (Lautsprecher-Mitschnitt eines Clients) per WebSocket an,
-// lässt ihn live von gufo-asr (Nemotron) erkennen, übersetzt jeden Abschnitt mit Qwen4 ins Deutsche
+// lässt ihn live von gufo-asr (Nemotron) erkennen, übersetzt jeden Abschnitt mit Qwen4 in die Zielsprache (Vorgabe Deutsch)
 // und schickt die Übersetzung über dieselbe Verbindung zurück. Immer nur eine Sitzung gleichzeitig.
 package main
 
@@ -87,7 +87,7 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!DOCTYPE html><html lang="de"><meta charset="utf-8"><title>Dolmetscher</title>
 <body style="font:16px system-ui;max-width:640px;margin:40px auto;line-height:1.5">
-<h1>Dolmetscher</h1><p>Live-Übersetzung der Lautsprecher-Ausgabe ins Deutsche. Client herunterladen und starten.
+<h1>Dolmetscher</h1><p>Live-Übersetzung der Lautsprecher-Ausgabe, Vorgabe Deutsch; die Zielsprache ist im Client wählbar. Client herunterladen und starten.
 Server-Adresse im Client: <code id="h"></code></p>
 <script>document.getElementById("h").textContent="ws://"+location.host+"/ws"</script>
 <h2>Fenster-Client</h2><p>Eigenes kleines Fenster, Größe frei veränderbar, Schrift mit Strg +/−.</p>
@@ -149,7 +149,7 @@ func handleWS(w http.ResponseWriter, r *http.Request) {
 	log := slog.With("session", id, "client", hello.Client, "remote", r.RemoteAddr)
 	log.Info("sitzung beginnt")
 	met.sessions.Add(1)
-	s := &sess{id: id, client: hello.Client, c: c, log: log, jobs: make(chan job, 64), wantOriginal: hello.WantOriginal, wantSpeech: hello.Speech}
+	s := &sess{id: id, client: hello.Client, c: c, log: log, jobs: make(chan job, 64), wantOriginal: hello.WantOriginal, wantSpeech: hello.Speech, wantLang: hello.TargetLang}
 	err = s.run(ctx)
 	var disc *disconnectError
 	switch {
@@ -183,6 +183,7 @@ type job struct {
 	audioMs int64
 	text    string
 	reason  string
+	lang    proto.Language // Zielsprache beim Bilden des Abschnitts
 }
 
 type sess struct {
@@ -195,18 +196,20 @@ type sess struct {
 
 	wantOriginal bool          // Client möchte den Originaltext (hello.want_original)
 	wantSpeech   *proto.Speech // hello.speech (nil = Client vor Protokoll 3)
+	wantLang     string        // hello.target_lang (leer = Vorgabe)
 	sp           *speaker      // Sprachausgabe (nil = nicht angefordert oder nicht verfügbar)
 
 	asrMu sync.Mutex // schützt Schreiben auf die ASR-Verbindung
 	asr   *websocket.Conn
 
 	mu         sync.Mutex
-	itemText   string    // alle Zwischentexte seit dem letzten Commit
-	flushed    int       // davon bereits zur Übersetzung gegeben (Bytes)
-	lastDelta  time.Time // letzter Zwischentext
-	itemAudio  int64     // Audio seit dem letzten Commit (ms)
-	audioMark  int64     // Audio-Stand beim letzten Flush (ms)
-	committing bool      // Commit gesendet, Endtext steht aus
+	lang       proto.Language // Zielsprache für neue Abschnitte
+	itemText   string         // alle Zwischentexte seit dem letzten Commit
+	flushed    int            // davon bereits zur Übersetzung gegeben (Bytes)
+	lastDelta  time.Time      // letzter Zwischentext
+	itemAudio  int64          // Audio seit dem letzten Commit (ms)
+	audioMark  int64          // Audio-Stand beim letzten Flush (ms)
+	committing bool           // Commit gesendet, Endtext steht aus
 	speaking   bool
 	stopReason string // Grund aus dem Stop-Signal des Clients ("" = keins erhalten)
 }
@@ -253,6 +256,12 @@ func (s *sess) run(parent context.Context) error {
 	if s.wantSpeech != nil {
 		s.sp, ready.Speech = newSpeaker(ctx, s, s.wantSpeech)
 	}
+	s.lang, _ = proto.FindLanguage(proto.Languages, proto.DefaultLang)
+	if s.wantLang == "" {
+		s.wantLang = proto.DefaultLang
+	}
+	lang, hint := s.setLang(s.wantLang)
+	ready.TargetLang, ready.Languages, ready.Message = lang.Code, proto.Languages, hint
 	s.send(ready)
 
 	trDone := make(chan struct{})
@@ -304,7 +313,19 @@ func (s *sess) pump(ctx context.Context, asrErr <-chan error) error {
 				return nil
 			}
 			if json.Unmarshal(data, &m) == nil && m.Type == proto.TypeSpeech && m.Speech != nil && s.sp != nil {
+				was := s.sp.on.Load()
 				s.sp.set(*m.Speech)
+				s.mu.Lock()
+				lang := s.lang
+				s.mu.Unlock()
+				if hint := s.speechHint(lang); hint != "" && !was {
+					s.send(proto.Msg{Type: proto.TypeTargetLang, TargetLang: lang.Code, Message: hint})
+				}
+			}
+			if json.Unmarshal(data, &m) == nil && m.Type == proto.TypeTargetLang {
+				lang, hint := s.setLang(m.TargetLang)
+				s.log.Info("zielsprache", "code", lang.Code)
+				s.send(proto.Msg{Type: proto.TypeTargetLang, TargetLang: lang.Code, Message: hint})
 			}
 			continue
 		}
@@ -496,7 +517,7 @@ func (s *sess) queue(text, reason string) {
 		return
 	}
 	countLabel(&met.segMu, met.segments, reason)
-	j := job{tFlush: time.Now(), text: text, reason: reason, audioMs: s.itemAudio - s.audioMark}
+	j := job{tFlush: time.Now(), text: text, reason: reason, audioMs: s.itemAudio - s.audioMark, lang: s.lang}
 	s.audioMark = s.itemAudio
 	select {
 	case s.jobs <- j:
@@ -556,11 +577,6 @@ func hasLetter(t string) bool {
 	return false
 }
 
-const systemPrompt = "Du bist ein Simultandolmetscher. Übersetze den Abschnitt aus einer laufenden Audio-Transkription ins Deutsche. " +
-	"Die Transkription kann Erkennungsfehler enthalten und mitten im Satz beginnen oder enden – übersetze sinngemäß und natürlich. " +
-	"Gib ausschließlich die deutsche Übersetzung des Abschnitts aus, ohne Erklärungen, Anführungszeichen oder Kommentare. " +
-	"Ist der Abschnitt bereits Deutsch, gib ihn sprachlich bereinigt aus."
-
 func (s *sess) translator(ctx context.Context) {
 	var hist []string
 	var logf *os.File
@@ -585,7 +601,7 @@ func (s *sess) translator(ctx context.Context) {
 			user.WriteString("\nZu übersetzender Abschnitt:\n")
 		}
 		user.WriteString(j.text)
-		de, err := translate(context.WithoutCancel(ctx), user.String())
+		text, err := translate(context.WithoutCancel(ctx), j.lang, user.String())
 		met.llm.observe(time.Since(tStart))
 		if err != nil {
 			met.translateErrors.Add(1)
@@ -595,22 +611,26 @@ func (s *sess) translator(ctx context.Context) {
 		}
 		seq := int(s.seq.Add(1))
 		lat := time.Since(j.tFlush).Milliseconds()
-		out := proto.Msg{Type: proto.TypeTranslation, Seq: seq, Text: de, LatencyMs: lat, AudioMs: j.audioMs}
+		out := proto.Msg{Type: proto.TypeTranslation, Seq: seq, Text: text, TargetLang: j.lang.Code, LatencyMs: lat, AudioMs: j.audioMs}
 		if s.wantOriginal {
 			out.Original = j.text
 		}
 		s.send(out)
 		if s.sp != nil {
-			s.sp.enqueue(seq, de)
+			s.sp.enqueue(seq, text, j.lang)
 		}
 		met.latency.observe(time.Since(j.tFlush))
 		met.translations.Add(1)
 		met.translatedAudioMs.Add(j.audioMs)
 		met.charsIn.Add(uint64(len([]rune(j.text))))
-		met.charsOut.Add(uint64(len([]rune(de))))
+		met.charsOut.Add(uint64(len([]rune(text))))
 		s.log.Info("übersetzt", "seq", seq, "grund", j.reason, "latency_ms", lat, "audio_ms", j.audioMs, "zeichen", len([]rune(j.text)))
 		if logf != nil {
-			b, _ := json.Marshal(map[string]any{"ts": time.Now().Format(time.RFC3339Nano), "seq": seq, "original": j.text, "deutsch": de, "latency_ms": lat, "audio_ms": j.audioMs, "grund": j.reason})
+			field := "deutsch" // seit jeher das Feld für deutsche Übersetzungen
+			if j.lang.Code != proto.DefaultLang {
+				field = "uebersetzung"
+			}
+			b, _ := json.Marshal(map[string]any{"ts": time.Now().Format(time.RFC3339Nano), "seq": seq, "original": j.text, field: text, "zielsprache": j.lang.Code, "latency_ms": lat, "audio_ms": j.audioMs, "grund": j.reason})
 			_, _ = logf.Write(append(b, '\n'))
 		}
 		hist = append(hist, j.text)
@@ -622,11 +642,11 @@ func (s *sess) translator(ctx context.Context) {
 
 var llmClient = &http.Client{Timeout: 60 * time.Second}
 
-func translate(ctx context.Context, user string) (string, error) {
+func translate(ctx context.Context, lang proto.Language, user string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model": cfg.llmModel,
 		"messages": []map[string]string{
-			{"role": "system", "content": systemPrompt},
+			{"role": "system", "content": systemPrompt(lang)},
 			{"role": "user", "content": user},
 		},
 		"temperature":      0,
