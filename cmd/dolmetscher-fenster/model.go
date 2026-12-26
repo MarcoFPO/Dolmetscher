@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"dolmetscher/internal/audio"
 	"dolmetscher/internal/clientcore"
 )
 
@@ -73,19 +74,62 @@ func selectedDevice(st clientcore.State) string {
 	return ""
 }
 
-// speechInfo erklärt den Zustand der Sprachausgabe in den Einstellungen.
+// choice ist ein Eintrag einer Auswahl; key ist der Schlüssel des Bedienelements (siehe enumKey).
+type choice struct{ key, label string }
+
+// outputChoices liefert die Ausgabegeräte zur Auswahl. Ein gewähltes, aber nicht vorhandenes Gerät bleibt sichtbar.
+func outputChoices(devs []audio.Device, selected string) []choice {
+	out := []choice{{enumKey(""), "Standardgerät"}}
+	for _, d := range devs {
+		label := d.Name
+		if d.Default {
+			out[0].label += ": " + d.Name
+			label += " (Standard)"
+		}
+		out = append(out, choice{d.ID, label})
+	}
+	if clientcore.OutputMissing(selected, devs) {
+		out = append(out, choice{selected, "gespeichertes Gerät nicht vorhanden"})
+	}
+	return out
+}
+
+// outputLabel beschriftet den Knopf der Sprachausgabe in der Kopfzeile; warn = gesperrt oder Gerät fehlt.
+func outputLabel(st clientcore.State, narrow bool) (label string, warn bool) {
+	sp := st.Config.Speech
+	missing := clientcore.OutputMissing(sp.Device, st.OutputDevices)
+	warn = st.Speech.Blocked != "" || missing
+	if narrow {
+		return "♪", warn
+	}
+	name := "Standard"
+	for _, d := range st.OutputDevices {
+		if d.ID == sp.Device {
+			name = d.Name
+		}
+	}
+	switch {
+	case missing:
+		name = "Gerät fehlt"
+	case !sp.Enabled:
+		name = "aus"
+	}
+	return "♪ " + shorten(name, 14), warn
+}
+
+// speechInfo erklärt den Zustand der Sprachausgabe bei der Geräteauswahl.
 func speechInfo(st clientcore.State) string {
 	switch {
 	case st.Speech.Blocked != "":
 		return st.Speech.Blocked
+	case clientcore.OutputMissing(st.Config.Speech.Device, st.OutputDevices):
+		return clientcore.OutputMissingNotice
 	case st.Speech.OwnExcluded:
 		return "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
 	case st.Speech.Active:
 		return "Sprachausgabe läuft."
 	case st.Running && st.Config.Speech.Enabled && !st.Speech.Available:
 		return "Der Server bietet gerade keine Sprachausgabe an."
-	case len(st.Speech.Voices) == 0:
-		return "Stimmen zeigt der Server nach dem Verbinden an. Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer)."
 	}
 	return "Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt."
 }

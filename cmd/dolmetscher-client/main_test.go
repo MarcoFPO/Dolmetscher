@@ -251,6 +251,14 @@ func TestSpeechEndpoints(t *testing.T) {
 	if st.Speech.Blocked != "" || st.Config.Speech.Volume != 40 || st.Config.Speech.Device != "kh" {
 		t.Errorf("Kopfhörer: %+v %+v", st.Speech, st.Config.Speech)
 	}
+	// gespeichertes Gerät nicht mehr vorhanden: bleibt gespeichert, mit eigenem Hinweis
+	r, _ = http.Post(srv.URL+"/api/speech", "application/json", strings.NewReader(`{"device":"weg"}`))
+	st = clientcore.State{}
+	_ = json.NewDecoder(r.Body).Decode(&st)
+	r.Body.Close()
+	if st.Speech.Blocked != clientcore.OutputMissingNotice || st.Config.Speech.Device != "weg" {
+		t.Errorf("fehlendes Gerät: %+v %+v", st.Speech, st.Config.Speech)
+	}
 	if c := u.e.Config().Speech; !c.Enabled {
 		t.Error("nicht gespeichert")
 	}

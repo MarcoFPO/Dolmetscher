@@ -6,6 +6,7 @@ package clientcore
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,12 +66,16 @@ func (e *Engine) feedbackReason(c Config) string {
 	e.mu.Lock()
 	caps, outs, cp := e.st.Devices, e.st.OutputDevices, e.cap
 	e.mu.Unlock()
+	missing := OutputMissing(c.Speech.Device, outs)
 	device, note := c.Device, ""
 	if cp != nil { // maßgeblich ist die laufende Aufnahme, nicht die (evtl. schon geänderte) Einstellung
-		if cp.excludeOwn {
-			return ""
-		}
 		device, note = cp.device, cp.note
+	}
+	if missing {
+		return joinNotice(note, OutputMissingNotice)
+	}
+	if cp != nil && cp.excludeOwn {
+		return ""
 	}
 	if audio.Feedback(device, c.Speech.Device, caps, outs) {
 		return joinNotice(note, FeedbackNotice)
@@ -81,6 +86,15 @@ func (e *Engine) feedbackReason(c Config) string {
 // FeedbackNotice ist der Hinweis bei gesperrter Sprachausgabe (Rückkopplung).
 const FeedbackNotice = "Ausgabegerät ist das mitgeschnittene Gerät (oder nicht eindeutig) – die Sprachausgabe würde wieder " +
 	"erkannt und übersetzt. Bitte ein anderes Ausgabegerät wählen, z. B. Kopfhörer."
+
+// OutputMissingNotice ist der Hinweis, wenn das gewählte Ausgabegerät nicht (mehr) da ist.
+const OutputMissingNotice = "Das gewählte Ausgabegerät ist nicht vorhanden. Bitte anschließen und neu einlesen (↻) " +
+	"oder ein anderes wählen."
+
+// OutputMissing: Ist das ausdrücklich gewählte Ausgabegerät id nicht in der Liste? Leer (Standardgerät) fehlt nie.
+func OutputMissing(id string, outs []audio.Device) bool {
+	return id != "" && !slices.ContainsFunc(outs, func(d audio.Device) bool { return d.ID == id })
+}
 
 // wantSpeech: soll in dieser Sitzung gesprochen werden? Setzt bei Sperre den Grund.
 func (e *Engine) wantSpeech(c Config) bool {
@@ -95,6 +109,9 @@ func (e *Engine) wantSpeech(c Config) bool {
 	}
 	e.mu.Lock()
 	n, ok := strings.CutSuffix(e.notice, FeedbackNotice)
+	if !ok {
+		n, ok = strings.CutSuffix(e.notice, OutputMissingNotice)
+	}
 	e.mu.Unlock()
 	if ok {
 		e.setNotice(strings.TrimSpace(n)) // Sperre aufgehoben

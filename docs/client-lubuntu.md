@@ -73,9 +73,9 @@ mkdir -p ~/.config/autostart && cp ~/.local/share/applications/dolmetscher.deskt
 ```
 
 ## 6. Optional: Sprachausgabe (deutsche Übersetzung vorlesen)
-Ab Client und Server 0.4.0 kann der Client die Übersetzung zusätzlich vorlesen. Eingeschaltet wird das in den
-Einstellungen unter **Sprachausgabe**. Dort lassen sich auch das Ausgabegerät, die Lautstärke und die Stimme wählen,
-und jede Änderung wirkt sofort.
+Ab Client und Server 0.4.0 kann der Client die Übersetzung zusätzlich vorlesen. Eingeschaltet wird das in
+der Kopfzeile neben der Auswahl **Ausgabe** mit „vorlesen“. Lautstärke und Stimme stehen in den Einstellungen unter
+**Sprachausgabe**. Jede Änderung wirkt sofort.
 
 **Wichtig – Rückkopplung:** Der Client schneidet die Lautsprecher-Ausgabe mit. Würde er die deutsche Ansage über
 denselben Lautsprecher ausgeben, käme sie wieder in die Aufnahme und würde erneut „übersetzt“. Deshalb **sperrt** der
