@@ -473,6 +473,7 @@ func (u *ui) layoutEntries(gtx layout.Context, st clientcore.State) layout.Dimen
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return material.List(u.th, &u.list).Layout(gtx, len(st.Entries), func(gtx layout.Context, i int) layout.Dimensions {
 				en := st.Entries[i]
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X // volle Breite, sonst rückt der Stack kurze Sätze nach rechts
 				body := func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return u.layoutEntry(gtx, en)
