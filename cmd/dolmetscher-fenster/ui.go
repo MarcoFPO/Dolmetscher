@@ -51,6 +51,12 @@ type ui struct {
 	bigger  widget.Clickable
 	toEnd   widget.Clickable
 
+	// Auswahl des Ausgabegeräts (eigene Ansicht, über ♪ oder F3)
+	output  bool
+	outList widget.List
+	outBtn  widget.Clickable
+	outBack widget.Clickable
+
 	// Einstellungen
 	settings   bool
 	setList    widget.List
@@ -88,6 +94,7 @@ func newUI(e *clientcore.Engine, block string) *ui {
 	u.list.Axis = layout.Vertical
 	u.list.ScrollToEnd = true
 	u.setList.Axis = layout.Vertical
+	u.outList.Axis = layout.Vertical
 	u.server.SingleLine = true
 	u.trDir.SingleLine = true
 	u.loadSettings()
@@ -139,6 +146,12 @@ func (u *ui) loadSettings() {
 	u.trOn.Value, u.trText.Value, u.trJSONL.Value, u.trOrig.Value = c.Transcript.Enabled, c.Transcript.Text, c.Transcript.JSONL, c.Transcript.Original
 	u.trDir.SetText(c.Transcript.Dir)
 	u.fitWidth.Value, u.topMost.Value, u.showHeader.Value = c.Window.FitWidth, c.Window.TopMost, !c.Window.HideHeader
+	u.loadSpeech()
+}
+
+// loadSpeech überträgt nur die Sprachausgabe; alles Übrige kann noch ungespeichert sein.
+func (u *ui) loadSpeech() {
+	c := u.e.Config()
 	u.spOn.Value, u.spDevice.Value, u.spVoice.Value = c.Speech.Enabled, enumKey(c.Speech.Device), enumKey(c.Speech.Voice)
 	u.spVol.Value = float32(c.Speech.Volume) / 100
 }
@@ -220,6 +233,7 @@ func (u *ui) handleKeys(gtx layout.Context) {
 			key.Filter{Name: "-", Required: key.ModShortcut},
 			key.Filter{Name: "0", Required: key.ModShortcut},
 			key.Filter{Name: key.NameF2},
+			key.Filter{Name: key.NameF3},
 		)
 		if !ok {
 			return
@@ -237,6 +251,10 @@ func (u *ui) handleKeys(gtx layout.Context) {
 			u.setFont(defaultFont)
 		case key.NameF2:
 			u.showHeader.Value = !u.showHeader.Value
+		case key.NameF3:
+			if u.output = !u.output && !u.settings; u.output {
+				u.loadSpeech()
+			}
 		}
 	}
 }
@@ -250,6 +268,13 @@ func (u *ui) layout(gtx layout.Context) layout.Dimensions {
 	paint.Fill(gtx.Ops, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
 	if u.settings {
 		return u.layoutSettings(gtx)
+	}
+	if u.outBtn.Clicked(gtx) {
+		u.loadSpeech()
+		u.output = true
+	}
+	if u.output {
+		return u.layoutOutput(gtx)
 	}
 	st := u.state()
 	if u.start.Clicked(gtx) && u.block == "" {
@@ -299,7 +324,24 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 				if u.block != "" {
 					detail = u.block
 				}
-				gap := layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout)
+				narrow, space := gtx.Constraints.Max.X < gtx.Dp(480), unit.Dp(6)
+				if narrow {
+					space = 2
+				}
+				wide := func(w layout.Widget) layout.FlexChild { // im schmalen Fenster weglassen
+					if narrow {
+						w = func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
+					}
+					return layout.Rigid(w)
+				}
+				outLabel, outWarn := outputLabel(st, narrow)
+				outColor := colMuted
+				if outWarn {
+					outColor = colWarn
+				} else if st.Speech.Active {
+					outColor = colBlue
+				}
+				gap := layout.Rigid(layout.Spacer{Width: space}.Layout)
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pill(gtx, st.Status) }),
 					gap,
@@ -315,20 +357,11 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 					gap,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return dot(gtx, st.Speaking) }),
 					gap,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := material.Body1(u.th, "♪")
-						l.Color = colLine
-						if st.Speech.Active {
-							l.Color = colBlue
-						}
-						return l.Layout(gtx)
-					}),
-					gap,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return meter(gtx, levelFraction(st.Level)) }),
-					gap,
-					layout.Rigid(u.smallButton(&u.smaller, "A−")),
-					layout.Rigid(u.smallButton(&u.bigger, "A+")),
-					gap,
+					wide(func(gtx layout.Context) layout.Dimensions { return meter(gtx, levelFraction(st.Level)) }),
+					wide(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(u.colorButton(&u.outBtn, outLabel, outColor)),
+					wide(u.smallButton(&u.smaller, "A−")),
+					wide(u.smallButton(&u.bigger, "A+")),
 					layout.Rigid(u.smallButton(&u.gear, "⚙")),
 					gap,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -345,10 +378,14 @@ func (u *ui) layoutHeader(gtx layout.Context, st clientcore.State) layout.Dimens
 }
 
 func (u *ui) smallButton(c *widget.Clickable, txt string) layout.Widget {
+	return u.colorButton(c, txt, color.NRGBA{A: 0xff})
+}
+
+func (u *ui) colorButton(c *widget.Clickable, txt string, fg color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		b := material.Button(u.th, c, txt)
 		b.Background = colLine
-		b.Color = color.NRGBA{A: 0xff}
+		b.Color = fg
 		b.Inset = layout.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}
 		return layout.Inset{Left: 2}.Layout(gtx, b.Layout)
 	}
@@ -459,6 +496,49 @@ func (u *ui) layoutEntry(gtx layout.Context, en clientcore.Entry) layout.Dimensi
 	)
 }
 
+// layoutOutput ist die Auswahl des Ausgabegeräts. Sie füllt das ganze Fenster: Ein aufgeklapptes Menü hätte bei
+// 220×110 keinen Platz. „Zurück“ steht oben, damit es auch dann ohne Scrollen erreichbar ist.
+func (u *ui) layoutOutput(gtx layout.Context) layout.Dimensions {
+	if u.outBack.Clicked(gtx) {
+		u.output = false
+	}
+	if u.spOn.Update(gtx) || u.spDevice.Update(gtx) {
+		u.applySpeech()
+	}
+	if u.spRefresh.Clicked(gtx) {
+		u.e.OutputDevices()
+		st := u.e.State()
+		u.mu.Lock()
+		u.st = st
+		u.mu.Unlock()
+		u.applySpeech() // Gerät wieder da oder weg: Sperre neu bewerten
+	}
+	st, th := u.state(), u.th
+	_, warn := outputLabel(st, true)
+	ws := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.smallButton(&u.outBack, "← Zurück")),
+				layout.Rigid(u.smallButton(&u.spRefresh, "↻ neu einlesen")))
+		},
+		material.CheckBox(th, &u.spOn, "Übersetzung vorlesen").Layout,
+		func(gtx layout.Context) layout.Dimensions {
+			l := material.Caption(th, speechInfo(st))
+			l.Color = colMuted
+			if warn {
+				l.Color = colWarn
+			}
+			return l.Layout(gtx)
+		},
+	}
+	for _, c := range outputChoices(st.OutputDevices, enumValue(u.spDevice.Value)) {
+		ws = append(ws, material.RadioButton(th, &u.spDevice, c.key, c.label).Layout)
+	}
+	return layout.UniformInset(unit.Dp(6)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return material.List(th, &u.outList).Layout(gtx, len(ws), func(gtx layout.Context, i int) layout.Dimensions { return ws[i](gtx) })
+	})
+}
+
 func (u *ui) layoutSettings(gtx layout.Context) layout.Dimensions {
 	if u.refresh.Clicked(gtx) {
 		u.e.RefreshDevices()
@@ -467,14 +547,7 @@ func (u *ui) layoutSettings(gtx layout.Context) layout.Dimensions {
 		u.st = st
 		u.mu.Unlock()
 	}
-	if u.spRefresh.Clicked(gtx) {
-		u.e.OutputDevices()
-		st := u.e.State()
-		u.mu.Lock()
-		u.st = st
-		u.mu.Unlock()
-	}
-	if u.spOn.Update(gtx) || u.spDevice.Update(gtx) || u.spVoice.Update(gtx) {
+	if u.spVoice.Update(gtx) {
 		u.applySpeech()
 	}
 	if u.spVol.Update(gtx) {
@@ -542,34 +615,16 @@ func (u *ui) layoutSettings(gtx layout.Context) layout.Dimensions {
 		material.CheckBox(th, &u.trOrig, "mit Originaltext").Layout,
 		field(&u.trDir, "Ordner (leer = "+st.TranscriptDir+")"),
 		u.smallButton(&u.openDir, "Ordner öffnen"),
-		section("Sprachausgabe (wirkt sofort)"),
-		material.CheckBox(th, &u.spOn, "Übersetzung vorlesen").Layout,
+		section("Sprachausgabe (wirkt sofort, Gerät und Ein/Aus unter ♪ bzw. F3)"),
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(material.Body2(th, "Lautstärke ").Layout),
 				layout.Flexed(1, material.Slider(th, &u.spVol).Layout))
 		},
-		material.Body2(th, "Ausgabe:").Layout,
-		material.RadioButton(th, &u.spDevice, "-", "Standardgerät").Layout,
-	)
-	for _, d := range st.OutputDevices {
-		ws = append(ws, material.RadioButton(th, &u.spDevice, d.ID, d.Name).Layout)
-	}
-	ws = append(ws, u.smallButton(&u.spRefresh, "↻ Ausgabegeräte neu einlesen"),
-		material.Body2(th, "Stimme:").Layout,
+		material.Body2(th, "Stimme (Auswahl nach dem Verbinden):").Layout,
 		material.RadioButton(th, &u.spVoice, "-", "Vorgabe des Servers").Layout)
 	for _, v := range st.Speech.Voices {
 		ws = append(ws, material.RadioButton(th, &u.spVoice, v, v).Layout)
-	}
-	if info := speechInfo(st); info != "" {
-		ws = append(ws, func(gtx layout.Context) layout.Dimensions {
-			l := material.Caption(th, info)
-			l.Color = colMuted
-			if st.Speech.Blocked != "" {
-				l.Color = colWarn
-			}
-			return l.Layout(gtx)
-		})
 	}
 	ws = append(ws,
 		section("Fenster"),

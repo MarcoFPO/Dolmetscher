@@ -18,12 +18,29 @@
   header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; background: var(--panel);
            border-bottom: 1px solid var(--line); }
   header h1 { font-size: 17px; margin: 0 8px 0 0; }
+  .group { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .group select { min-width: 0; max-width: 240px; }
+  .group label { white-space: nowrap; }
+  #sp-device.warn { border-color: var(--warn); }
+  #sp-hint { padding: 6px 16px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--warn); font-size: 13px; font-weight: 600; }
+  #sp-hint:empty { display: none; }
+  @media (max-width: 640px) { /* schmal: Titel und Knöpfe oben, darunter je Auswahl eine volle Zeile */
+    header { gap: 6px 8px; padding: 8px 10px; }
+    header h1 { flex: 1; order: -1; margin: 0; }
+    #toggle, #gear { order: -1; }
+    #gear span { display: none; }
+    .group { flex: 1 1 100%; }
+    .group > label:first-child { width: 56px; }
+    .group select, input#server { flex: 1; width: 0; max-width: none; }
+    .bar { flex-wrap: wrap; gap: 6px 12px; padding: 6px 10px; }
+    #sp-hint { padding: 6px 10px; }
+    #settings.open { grid-template-columns: minmax(0, 1fr); }
+  }
   label { color: var(--muted); font-size: 13px; }
   input, select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
                           background: var(--bg); color: var(--text); }
   input[type=checkbox] { padding: 0; vertical-align: middle; }
   input#server { width: 260px; }
-  select#device { max-width: 320px; }
   button { cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; min-width: 90px; }
   button:disabled { opacity: .5; cursor: default; }
@@ -65,14 +82,25 @@
 <body>
 <header>
   <h1>Dolmetscher</h1>
-  <label for="server">Server</label>
-  <input id="server" spellcheck="false" placeholder="ws://server:8090/ws">
-  <label for="device">Quelle</label>
-  <select id="device"></select>
-  <button id="refresh" title="Quellen neu einlesen">↻</button>
+  <div class="group">
+    <label for="server">Server</label>
+    <input id="server" spellcheck="false" placeholder="ws://server:8090/ws">
+  </div>
+  <div class="group">
+    <label for="device">Quelle</label>
+    <select id="device"></select>
+    <button id="refresh" title="Quellen neu einlesen">↻</button>
+  </div>
+  <div class="group" title="Wirkt sofort, auch während der Übersetzung">
+    <label for="sp-device">Ausgabe</label>
+    <select id="sp-device" aria-describedby="sp-hint"></select>
+    <button id="sp-refresh" title="Ausgabegeräte neu einlesen">↻</button>
+    <label><input type="checkbox" id="sp-on"> vorlesen</label>
+  </div>
   <button id="toggle" class="primary">Start</button>
-  <button id="gear" title="Einstellungen" aria-expanded="false" aria-controls="settings">⚙ Einstellungen</button>
+  <button id="gear" title="Einstellungen" aria-expanded="false" aria-controls="settings" aria-label="Einstellungen">⚙<span> Einstellungen</span></button>
 </header>
+<div id="sp-hint" role="status"></div>
 <section id="settings" aria-label="Einstellungen">
   <fieldset>
     <legend>Mitschrift (lokale Log-Datei)</legend>
@@ -92,13 +120,7 @@
   <fieldset>
     <legend>Sprachausgabe (wirkt sofort)</legend>
     <div class="row">
-      <label><input type="checkbox" id="sp-on"> Übersetzung vorlesen</label>
       <label for="sp-vol">Lautstärke</label><input id="sp-vol" type="range" min="0" max="100" value="80">
-    </div>
-    <div class="row">
-      <label for="sp-device">Ausgabe</label>
-      <select id="sp-device" style="max-width:260px"></select>
-      <button id="sp-refresh" title="Ausgabegeräte neu einlesen">↻</button>
       <label for="sp-voice">Stimme</label>
       <select id="sp-voice"></select>
     </div>
@@ -139,13 +161,20 @@
 </footer>
 <script>
 const $ = id => document.getElementById(id);
-let running = false, entries = [], config = {}, speech = {};
+let running = false, entries = [], config = {}, speech = {}, notice = "", outputMissing = false;
 
 function setStatus(status, detail) {
   const s = $("status"); s.textContent = status; s.className = "pill " + status;
   $("detail").textContent = detail || "";
 }
-function setNotice(msg) { $("notice").textContent = msg || ""; }
+function setNotice(msg) { notice = msg || ""; showNotice(); }
+// Probleme mit dem Ausgabegerät stehen direkt unter der Auswahl und nicht noch einmal in der Statuszeile.
+function showNotice() {
+  const blocked = speech.blocked || "";
+  $("notice").textContent = (blocked ? notice.replace(blocked, "") : notice).trim();
+  $("sp-hint").textContent = blocked || (outputMissing ? "Das gewählte Ausgabegerät ist nicht vorhanden. Bitte anschließen und neu einlesen (↻) oder ein anderes wählen." : "");
+  $("sp-device").classList.toggle("warn", !!blocked || outputMissing);
+}
 function setRunning(r) {
   running = r;
   $("toggle").textContent = r ? "Stopp" : "Start";
@@ -173,21 +202,24 @@ function fillSettings(st) {
 }
 function fillOutputs(devs, selected) {
   const sel = $("sp-device"); sel.innerHTML = "";
-  const d0 = document.createElement("option"); d0.value = ""; d0.textContent = "Standardgerät"; sel.appendChild(d0);
-  (devs || []).forEach(d => {
-    const o = document.createElement("option"); o.value = d.id; o.textContent = d.name + (d.default ? " (Standard)" : ""); sel.appendChild(o);
-  });
-  sel.value = selected || "";
+  devs = devs || []; selected = selected || "";
+  const add = (id, name) => { const o = document.createElement("option"); o.value = id; o.textContent = name; sel.appendChild(o); };
+  const def = devs.find(d => d.default);
+  add("", "Standardgerät" + (def ? ": " + def.name : ""));
+  devs.forEach(d => add(d.id, d.name + (d.default ? " (Standard)" : "")));
+  outputMissing = selected !== "" && !devs.some(d => d.id === selected);
+  if (outputMissing) { add(selected, "⚠ nicht vorhanden"); sel.lastChild.dataset.missing = "1"; }
+  sel.value = selected;
+  showNotice();
 }
 function updateSpeech(sp) {
-  speech = sp;
+  speech = sp; showNotice();
   const sel = $("sp-voice"), cur = (config.speech || {}).voice || "";
   sel.innerHTML = "";
   const d0 = document.createElement("option"); d0.value = ""; d0.textContent = "Vorgabe" + (sp.default ? " (" + sp.default + ")" : ""); sel.appendChild(d0);
   (sp.voices || []).forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; sel.appendChild(o); });
   sel.value = cur; if (sel.value !== cur) { const o = document.createElement("option"); o.value = cur; o.textContent = cur; sel.appendChild(o); sel.value = cur; }
-  $("sp-info").textContent = sp.blocked ? sp.blocked
-    : sp.own_excluded ? (sp.active ? "Läuft. " : "") + "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
+  $("sp-info").textContent = sp.own_excluded ? (sp.active ? "Läuft. " : "") + "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
     : sp.active ? "Läuft." : running && !sp.available && (config.speech || {}).enabled ? "Der Server bietet gerade keine Sprachausgabe an."
     : "Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt.";
   $("speech-ind").classList.toggle("on", !!sp.active);
@@ -249,9 +281,13 @@ $("save-settings").onclick = async () => {
   catch (e) { $("saved").textContent = "Fehler: " + e.message; }
   setTimeout(() => $("saved").textContent = "", 4000);
 };
-["sp-on", "sp-device", "sp-voice"].forEach(id => $(id).onchange = applySpeech);
+["sp-on", "sp-voice"].forEach(id => $(id).onchange = applySpeech);
+$("sp-device").onchange = () => { outputMissing = !!$("sp-device").selectedOptions[0].dataset.missing; showNotice(); applySpeech(); };
 $("sp-vol").onchange = applySpeech;
-$("sp-refresh").onclick = async () => fillOutputs(await (await fetch("/api/outputs")).json(), $("sp-device").value);
+$("sp-refresh").onclick = async () => {
+  fillOutputs(await (await fetch("/api/outputs")).json(), $("sp-device").value);
+  await applySpeech(); // Gerät wieder da oder weg: Sperre neu bewerten
+};
 $("tr-open").onclick = () => api("/api/transcript/open").catch(e => setNotice(e.message));
 $("show-orig").onchange = e => { document.body.classList.toggle("show-orig", e.target.checked); localStorage.showOrig = e.target.checked ? "1" : ""; };
 if (localStorage.showOrig) { $("show-orig").checked = true; document.body.classList.add("show-orig"); }

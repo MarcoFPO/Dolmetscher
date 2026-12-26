@@ -289,6 +289,7 @@ func TestSpeechSettingsAndEntries(t *testing.T) {
 		t.Errorf("currentConfig ohne Sprachausgabe: %+v", c.Speech)
 	}
 	click := func(c interface{ Click() }) { c.Click(); frame(u, r, 640, 300) }
+	u.settings, u.output = false, true
 	click(&u.spRefresh)
 	if len(u.state().OutputDevices) != 2 {
 		t.Error("Ausgabegeräte nicht eingelesen")
@@ -304,8 +305,8 @@ func TestSpeechInfo(t *testing.T) {
 		{clientcore.State{Speech: clientcore.SpeechState{Active: true}}, "läuft"},
 		{clientcore.State{Speech: clientcore.SpeechState{Active: true, OwnExcluded: true}}, "alle Ausgabegeräte"},
 		{clientcore.State{Running: true, Config: clientcore.Config{Speech: clientcore.SpeechConfig{Enabled: true}}}, "keine Sprachausgabe"},
-		{clientcore.State{}, "nach dem Verbinden"},
-		{clientcore.State{Speech: clientcore.SpeechState{Voices: []string{"deutsch"}}}, "Kopfhörer"},
+		{clientcore.State{Config: clientcore.Config{Speech: clientcore.SpeechConfig{Device: "weg"}}}, "nicht vorhanden"},
+		{clientcore.State{}, "Kopfhörer"},
 	}
 	for _, c := range cases {
 		if got := speechInfo(c.st); !strings.Contains(got, c.want) {

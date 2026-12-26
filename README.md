@@ -65,6 +65,9 @@ gleichzeitig (Sperre auf 127.0.0.1:8764).
 **Fenster-Client** (`dolmetscher-fenster-…`): eigenes, frei skalierbares Fenster (ab 220×110).
 - Schriftgröße: Strg + / Strg − / Strg 0 oder A−/A+; wahlweise „folgt der Fensterbreite“. Kopfzeile ein/aus mit F2.
 - Läuft automatisch mit; nach dem Hochscrollen bringt „↓ ans Ende“ zurück.
+- ♪ in der Kopfzeile (oder F3) öffnet die Auswahl des Ausgabegeräts mit Ein/Aus fürs Vorlesen. Der Knopf zeigt das Gerät
+  und wird gelb, wenn die Ausgabe gesperrt ist oder das Gerät fehlt. In schmalen Fenstern bleibt nur ♪; Pegel und A−/A+
+  entfallen dort.
 - ⚙ Einstellungen: Server, Quelle, Mitschrift, Fenster; unter Windows auch „immer im Vordergrund“.
 - Größe und Schrift werden beim Schließen in `config.json` gespeichert (Abschnitt `window`). Die Fensterposition
   speichert Gio nicht, die legt das Betriebssystem fest.
@@ -72,8 +75,10 @@ gleichzeitig (Sperre auf 127.0.0.1:8764).
 - Linux braucht zur Laufzeit `libegl1 libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1`
   (auf Desktop-Systemen meist schon da). Geprüft unter X11; Wayland unterstützt Gio ebenfalls, dort noch nicht getestet.
 
-**Sprachausgabe** (beide Varianten, seit 0.4.0): In den Einstellungen „Übersetzung vorlesen“ einschalten und
-Ausgabegerät, Lautstärke und Stimme wählen. Jede Änderung wirkt sofort. Puffer 200 ms. Liegt die Ansage mehr als 15 s
+**Sprachausgabe** (beide Varianten, seit 0.4.0): Ausgabegerät und Vorlesen stehen direkt in der Oberfläche (Web-Client:
+„Ausgabe“ neben „Quelle“, Fenster-Client: ♪), Lautstärke und Stimme in den Einstellungen. Jede Änderung wirkt sofort, auch
+während der Übersetzung. Ist das gespeicherte Gerät nicht mehr vorhanden, bleibt es als fehlend sichtbar, und der Client
+gibt nichts aus, statt auf ein anderes Gerät zu wechseln; nach dem Anschließen mit ↻ neu einlesen. Puffer 200 ms. Liegt die Ansage mehr als 15 s
 zurück, werden die ältesten noch nicht begonnenen Sätze übersprungen und als „nicht vorgelesen“ markiert. **Schutz vor
 Rückkopplung:** Ist das Ausgabegerät das mitgeschnittene Gerät (auch über „Standardgerät“) oder lässt es sich nicht
 eindeutig bestimmen, sperrt der Client die Sprachausgabe. Abhilfe sind Kopfhörer oder ein virtuelles Quellgerät

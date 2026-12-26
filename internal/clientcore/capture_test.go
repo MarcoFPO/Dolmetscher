@@ -262,3 +262,17 @@ func TestCaptureLostNotice(t *testing.T) {
 	x.Stop(proto.StopBenutzer)
 	want("") // nach dem Ende bleibt nichts stehen
 }
+
+// Ein nicht vorhandenes Ausgabegerät wird benannt, auch wenn die Aufnahme keine Sperre bräuchte.
+func TestMissingOutputIsReported(t *testing.T) {
+	x := newExclEngine(t, nil)
+	x.run(t, speechServer(t, true, nil).url(), "a", "weg", true)
+	if st := x.State(); st.Speech.Blocked != OutputMissingNotice || st.Notice != OutputMissingNotice || st.Speech.Active {
+		t.Errorf("Hinweis erwartet: %+v / %q", st.Speech, st.Notice)
+	}
+	_ = x.SetSpeech(SpeechConfig{Enabled: true, Device: "kh", Volume: 80})
+	x.wantActive(t)
+	if n := x.State().Notice; n != "" {
+		t.Errorf("Hinweis bleibt stehen: %q", n)
+	}
+}
