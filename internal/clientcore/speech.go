@@ -12,6 +12,7 @@ import (
 	"dolmetscher/internal/audio"
 	"dolmetscher/proto"
 
+	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
@@ -110,22 +111,65 @@ func (e *Engine) setSpeech(f func(*SpeechState)) {
 	e.publish(EvSpeech, s)
 }
 
-// startOutput öffnet das Ausgabegerät (falls nicht schon offen).
+func (e *Engine) sessionSpeech() SpeechConfig {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.speech
+}
+
+func (e *Engine) setSessionSpeech(sc SpeechConfig) {
+	e.mu.Lock()
+	e.speech = sc
+	e.mu.Unlock()
+}
+
+// speechBegin startet die Sprachausgabe einer neuen Verbindung. sent ist die Anforderung aus dem hello, info die
+// Antwort des Servers. Hat SetSpeech seit dem hello etwas geändert, gilt das Neue.
+func (e *Engine) speechBegin(ctx context.Context, c Config, conn *websocket.Conn, sent, info *proto.Speech) {
+	e.spMu.Lock()
+	defer e.spMu.Unlock()
+	c.Speech = e.sessionSpeech()
+	on := e.speechReady(c, e.wantSpeech(c), info)
+	if info != nil && info.Available && (on != sent.Enabled || on && c.Speech.Voice != sent.Voice) {
+		// geändert, oder die Ausgabe ließ sich nicht öffnen: Server soll nicht umsonst sprechen
+		wctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_ = wsjson.Write(wctx, conn, proto.Msg{Type: proto.TypeSpeech,
+			Speech: &proto.Speech{Enabled: on, Voice: c.Speech.Voice, SampleRate: proto.SampleRate}})
+		cancel()
+	}
+	e.mu.Lock()
+	e.conn = conn
+	e.mu.Unlock()
+}
+
+// speechFinish schließt die Sprachausgabe am Ende einer Verbindung.
+func (e *Engine) speechFinish() {
+	e.spMu.Lock()
+	defer e.spMu.Unlock()
+	e.mu.Lock()
+	e.conn = nil
+	e.mu.Unlock()
+	e.stopOutput()
+}
+
+// startOutput öffnet das Ausgabegerät (falls nicht schon offen); ein anderes offenes wird vorher geschlossen.
+// Wie stopOutput nur mit gesperrtem spMu aufrufen.
 func (e *Engine) startOutput(c Config) error {
 	e.mu.Lock()
-	if e.out != nil {
+	if e.out != nil && e.outDev == c.Speech.Device {
 		e.mu.Unlock()
 		return nil
 	}
+	e.mu.Unlock()
+	e.stopOutput()
 	p := audio.NewPlayer(SpeechPrebuffer, SpeechMaxBacklog)
 	p.SetVolume(c.Speech.Volume)
 	o := e.opt.NewOutput(c.Speech.Device)
-	e.mu.Unlock()
 	if err := o.Start(p.Fill); err != nil {
 		return err
 	}
 	e.mu.Lock()
-	e.out, e.player = o, p
+	e.out, e.outDev, e.player = o, c.Speech.Device, p
 	e.mu.Unlock()
 	e.setSpeech(func(s *SpeechState) { s.Active = true })
 	return nil
@@ -175,10 +219,12 @@ func (e *Engine) speechReady(c Config, want bool, info *proto.Speech) bool {
 
 // SetSpeech übernimmt neue Einstellungen der Sprachausgabe sofort, auch während einer Sitzung.
 func (e *Engine) SetSpeech(sc SpeechConfig) error {
+	e.spMu.Lock()
+	defer e.spMu.Unlock()
 	c := e.Config()
-	old := c.Speech
 	c.Speech = sc
 	err := e.SetConfig(c)
+	e.setSessionSpeech(sc)
 
 	if p := e.playerOf(); p != nil {
 		p.SetVolume(sc.Volume)
@@ -189,9 +235,6 @@ func (e *Engine) SetSpeech(sc SpeechConfig) error {
 	if conn == nil {
 		e.wantSpeech(c) // nur Sperrgrund anzeigen
 		return err
-	}
-	if sc.Device != old.Device {
-		e.stopOutput()
 	}
 	on := e.wantSpeech(c)
 	e.mu.Lock()
