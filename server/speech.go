@@ -1,6 +1,6 @@
 package main
 
-// Sprachausgabe (Protokoll 3): jede deutsche Übersetzung wird zusätzlich von gufo-tts (Qwen3-TTS) gesprochen
+// Sprachausgabe (Protokoll 3): jede Übersetzung wird zusätzlich von gufo-tts (Qwen3-TTS) gesprochen, sofern es die Sprache kann,
 // und als PCM16 24 kHz an den Client gestreamt. Der Text geht vorher unverändert raus; die Sprachausgabe läuft
 // je Sitzung in einer eigenen Goroutine hinterher und blockiert die Übersetzung nie.
 
@@ -66,6 +66,7 @@ func ttsVoices(ctx context.Context) ([]string, error) {
 type speechJob struct {
 	seq    int
 	text   string
+	lang   language
 	queued time.Time
 }
 
@@ -124,12 +125,13 @@ func (sp *speaker) set(w proto.Speech) {
 }
 
 // enqueue nimmt einen übersetzten Satz zur Sprachausgabe an. Ist die Warteschlange voll, fällt der Satz weg.
-func (sp *speaker) enqueue(seq int, text string) {
-	if !sp.on.Load() || sp.closed.Load() {
+// Sprachen ohne Sprachausgabe werden still übergangen; den Hinweis gibt es einmal beim Umschalten (speechHint).
+func (sp *speaker) enqueue(seq int, text string, lang language) {
+	if lang.tts == "" || !sp.on.Load() || sp.closed.Load() {
 		return
 	}
 	select {
-	case sp.q <- speechJob{seq: seq, text: text, queued: time.Now()}:
+	case sp.q <- speechJob{seq: seq, text: text, lang: lang, queued: time.Now()}:
 		met.speechQueue.Add(1)
 	default:
 		met.speechSkipped.Add(1)
@@ -196,8 +198,12 @@ func (sp *speaker) speak(ctx context.Context, j speechJob) {
 
 // stream holt den Satz von gufo-tts (SSE, PCM16 24 kHz) und reicht die Stücke sofort als Binärnachrichten weiter.
 func (sp *speaker) stream(ctx context.Context, j speechJob, voice string) (int, error) {
-	body, _ := json.Marshal(map[string]any{"model": cfg.ttsModel, "input": j.text, "voice": voice,
-		"stream_format": "sse", "response_format": "pcm"})
+	speech := map[string]any{"model": cfg.ttsModel, "input": j.text, "voice": voice,
+		"stream_format": "sse", "response_format": "pcm"}
+	if j.lang.code != proto.DefaultLang { // für Deutsch bleibt die Anfrage ohne dieses Feld
+		speech["language"] = j.lang.tts
+	}
+	body, _ := json.Marshal(speech)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, cfg.ttsURL+"/v1/audio/speech", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := ttsHTTP.Do(req)
