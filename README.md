@@ -43,7 +43,7 @@ Ein **fester Pegel** als Sprach-Erkennung funktioniert nicht: leise Quellen (get
 | `cmd/dolmetscher-client/` | Variante A: Web-Client (lokale HTML-Oberfläche) |
 | `cmd/dolmetscher-fenster/` | Variante B: Fenster-Client (eigenes Fenster, [Gio](https://gioui.org)) |
 
-Konzept und Planung: [docs/konzept-client-varianten.md](docs/konzept-client-varianten.md), GitHub-Epic #17.
+Konzept und Planung: [docs/konzept-client-varianten.md](docs/konzept-client-varianten.md). Offene Punkte: [GitHub-Issues](https://github.com/MarcoFPO/Dolmetscher/issues).
 
 ## Bauen, installieren
 ```sh

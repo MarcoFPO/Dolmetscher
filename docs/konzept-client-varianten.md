@@ -1,9 +1,11 @@
 # Konzept: zwei Client-Varianten, Mitschrift und Sprachausgabe
 
-Stand 2026-12-21 · Status: **Entwurf zur Abstimmung** (nichts davon ist umgesetzt)
+Konzept vom 2026-12-21 · Status: **umgesetzt** (Meilensteine v0.2.0 bis v0.4.0, enthalten in v0.5.0, der ersten öffentlichen Version)
 
-Die Arbeit wird auf GitHub über das Epic, die Meilensteine und die verlinkten Issues verfolgt.
-Offene Entscheidungen haben das Label `typ:entscheidung`.
+Der Text beschreibt die Planung. „Heute“, „neu“ und „Ausgangslage“ meinen den Stand 0.1.3 vor der Umsetzung.
+Die getroffenen Entscheidungen stehen in Abschnitt 11, wichtige Abweichungen sind mit **Umgesetzt** vermerkt.
+Den aktuellen Stand beschreibt die [README](../README.md). Den Stand zu Abschnitt 7 (Rückkopplung) verfolgt
+[Issue #1](https://github.com/MarcoFPO/Dolmetscher/issues/1).
 
 ## 1. Ziel
 
@@ -52,7 +54,7 @@ Unverändert gilt: eine WebSocket-Verbindung je Client, eine Sitzung gleichzeiti
 |---|---|
 | `proto/` | Protokoll, wird auf **Version 3** erweitert (Abschnitt 6) |
 | `internal/clientcore/` | `Engine`: Start/Stop, Geräte (Ein- **und** Ausgabe), Zustand, Ereignis-Abo, Konfiguration, Mitschrift, Wiedergabe. Keine UI. |
-| `internal/clientcore/audio*.go` | Aufnahme (heute `client/audio.go`) und neu die Wiedergabe |
+| `internal/clientcore/audio*.go` | Aufnahme (heute `client/audio.go`) und neu die Wiedergabe. **Umgesetzt** als eigenes Paket `internal/audio/`. |
 | `cmd/dolmetscher-client/` | **Variante A**: heutiger Web-Client, nur noch eine dünne Schicht über `Engine`. Der Binärname bleibt, damit Autostart und Downloads weiter funktionieren. |
 | `cmd/dolmetscher-fenster/` | **Variante B**: natives Fenster |
 | `server/` | Sprachausgabe je Sitzung (Abschnitt 6) |
@@ -78,12 +80,14 @@ Beide Varianten haben denselben Funktionsumfang und unterscheiden sich nur in de
 
 - Der heutige Client bleibt erhalten (`http://127.0.0.1:8765/`, Browser öffnet automatisch).
 - Neue Einstellungen in der Oberfläche: Mitschrift an/aus, Ordner, Format · Sprachausgabe an/aus, Ausgabegerät, Lautstärke, Stimme.
-- Optional (**Entscheidung offen**): eine **reine Anzeigeseite** `/anzeige` (nur Text, große Schrift, ohne Bedienelemente).
+- Optional: eine **reine Anzeigeseite** `/anzeige` (nur Text, große Schrift, ohne Bedienelemente).
   Mit `-listen 0.0.0.0:8765` könnten Tablet oder Beamer im LAN mitlesen. Start und Stop bleiben dann trotzdem nur unter `127.0.0.1` erreichbar.
+  **Umgesetzt** mit eigener Adresse statt über `-listen`: `-view-listen 0.0.0.0:8766` bietet nur die Anzeige an, ohne Bedienung und ohne Originaltext.
 
 ## 5. Variante B – Fenster-Client
 
 **Toolkit-Empfehlung: Gio (`gioui.org`)**. Vor der Festlegung klärt ein Spike die offenen Punkte.
+**Umgesetzt** mit Gio.
 
 | Option | Pro | Contra |
 |---|---|---|
@@ -96,12 +100,15 @@ Funktionen:
 - Kompakte Ansicht: nur die letzten N Sätze, scrollt automatisch mit. Beim Hochscrollen hält die Ansicht an und springt per Knopf wieder ans Ende.
 - Kopfzeile ein-/ausblendbar: Status, Pegel, Sprech-Anzeige, Start/Stop. Die Einstellungen liegen in einem eigenen Dialog (Quelle, Server, Mitschrift, Sprachausgabe).
 - Optional „immer im Vordergrund“. Ob Gio das unter Windows, X11 und Wayland kann, ist **ungeprüft** und wird im Spike geklärt.
-- Fensterposition und -größe werden in `config.json` gespeichert.
+  **Umgesetzt** für Windows; unter Linux gibt es die Einstellung nicht.
+- Fensterposition und -größe werden in `config.json` gespeichert. **Umgesetzt** nur für die Größe, eine Fensterposition kennt Gio nicht.
 - Windows ohne Konsolenfenster (`-H=windowsgui`, wie heute).
 
 ## 6. Sprachausgabe (D)
 
-### 6.1 Wo wird synthetisiert? (**Entscheidung offen**, Empfehlung: Server)
+### 6.1 Wo wird synthetisiert? (Empfehlung: Server)
+
+**Umgesetzt** auf dem Server mit gufo-tts (Qwen3-TTS). Der Vergleich von damals:
 
 | | Server (gufo `serve tts`, Qwen3-TTS) – empfohlen | Client lokal (Windows SAPI / Linux piper, espeak-ng) |
 |---|---|---|
@@ -142,6 +149,7 @@ Clients mit Protokoll 2 senden kein `speech` und bekommen kein Audio. Für sie �
 - Ein Puffer von etwa 200 ms fängt Netzschwankungen ab. Lautstärke im Client einstellbar.
 - **Rückstau-Regel**: Die Live-Ausgabe darf nicht immer weiter zurückfallen. Ist mehr als `max-rueckstand` (Vorschlag 15 s)
   in der Schlange, werden die ältesten noch nicht begonnenen Sätze übersprungen und in der Anzeige markiert. Diese Grenze wird im Spike gemessen und dann festgelegt.
+  **Umgesetzt** mit 15 s im Client. Zusätzlich warten auf dem Server höchstens 6 Sätze (`-tts-queue`), weitere werden übersprungen.
 
 ## 7. Rückkopplung (wichtigster Fallstrick)
 
@@ -168,8 +176,9 @@ Unter Linux gibt es mit `module-null-sink` bzw. einem eigenen PipeWire-Sink eben
 - Jeder Satz wird **sofort** angehängt (append + flush), damit bei einem Absturz nichts verloren geht. Bei Wiederverbindung geht es in derselben Datei weiter.
 - Schreibfehler (Platte voll, Ordner fehlt) zeigt der Client als Hinweis an. Die Übersetzung läuft trotzdem weiter.
 - Es gibt keine automatische Löschung. „Mitschriften-Ordner öffnen“ gibt es in beiden Oberflächen.
-- **Entscheidung offen**: Soll der Originaltext auch in die lokale Mitschrift? Dann schickt der Server bei Protokoll 3 optional `original` mit.
-  Heute steht er nur in der Mitschrift auf dem Server.
+- Soll der Originaltext auch in die lokale Mitschrift? Dann schickt der Server bei Protokoll 3 optional `original` mit.
+  Heute steht er nur in der Mitschrift auf dem Server. **Umgesetzt** als Einstellung „mit Originaltext“ (Standard aus);
+  der Client fordert ihn mit `hello.want_original` an.
 
 ## 9. Bauen, Ausliefern, Monitoring
 
@@ -181,6 +190,7 @@ Unter Linux gibt es mit `module-null-sink` bzw. einem eigenen PipeWire-Sink eben
 - Download-Seite des Servers: vier Client-Dateien mit kurzer Erklärung „Browser“ bzw. „Fenster“.
 - Neue Metriken: `dolmetscher_speech_total`, `_speech_errors_total`, `_speech_seconds` (Histogramm, Satz → erstes Audio),
   `_speech_audio_seconds_total`, `_speech_sessions_active`. Die Zabbix-Items kommen ins Template des KI-Servers (separates Projekt).
+  **Umgesetzt** teils unter anderen Namen, z. B. `_speech_sentences_total` und `_speech_first_audio_seconds`; vollständige Liste in der [README](../README.md).
 
 ## 10. Meilensteine
 
@@ -192,10 +202,14 @@ Unter Linux gibt es mit `module-null-sink` bzw. einem eigenen PipeWire-Sink eben
 
 Sprachausgabe kommt zuletzt, weil sie am KI-Server hängt (Modell, GPU-Last) und den größten Klärungsbedarf hat.
 
-## 11. Offene Entscheidungen
+## 11. Entscheidungen
 
-1. GUI-Toolkit Fenster-Client (Empfehlung Gio) – nach Spike
-2. Ort der Sprachsynthese (Empfehlung Server/gufo) – nach Spike
-3. Anzeigeseite `/anzeige` fürs LAN in Variante A – ja/nein
-4. Originaltext in die lokale Mitschrift – ja/nein
-5. Rückstau-Grenze der Sprachausgabe – nach Messung
+Die fünf Punkte waren beim Schreiben des Konzepts offen und sind mit der Umsetzung entschieden:
+
+| # | Frage | Entscheidung | Beleg |
+|---|---|---|---|
+| 1 | GUI-Toolkit Fenster-Client | Gio | `cmd/dolmetscher-fenster/`, `go.mod` |
+| 2 | Ort der Sprachsynthese | Server (gufo-tts) | `server/speech.go` |
+| 3 | Anzeigeseite `/anzeige` fürs LAN in Variante A | ja, über `-view-listen` | `cmd/dolmetscher-client/main.go` |
+| 4 | Originaltext in die lokale Mitschrift | ja, wählbar, Standard aus | `internal/clientcore/transcript.go` |
+| 5 | Rückstau-Grenze der Sprachausgabe | 15 s | `SpeechMaxBacklog` in `internal/clientcore/speech.go` |
