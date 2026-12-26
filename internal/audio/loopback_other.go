@@ -6,4 +6,4 @@ package audio
 const OwnExcludedSupported = false
 
 // NewOwnExcludedSource gibt es nur unter Windows (siehe loopback_windows.go).
-func NewOwnExcludedSource() Source { return nil }
+func NewOwnExcludedSource(func(error)) Source { return nil }

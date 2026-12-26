@@ -14,6 +14,9 @@ import (
 const (
 	ExcludeOwnDeviceNotice = "„Eigene Sprachausgabe nicht aufnehmen“ geht nur mit dem Standardgerät als Quelle – " +
 		"normale Aufnahme des gewählten Geräts."
+	// CaptureLostNotice erscheint, solange diese Aufnahme unterbrochen ist.
+	CaptureLostNotice = "Aufnahme unterbrochen – es wird gerade nichts übersetzt. Der Client versucht, sie neu zu öffnen."
+
 	ExcludeOwnFailedNotice = "„Eigene Sprachausgabe nicht aufnehmen“ geht auf diesem Windows nicht – normale Aufnahme."
 )
 
@@ -30,7 +33,7 @@ func (e *Engine) startCapture(c Config, out chan<- []byte) (audio.Source, *captu
 	cp := &capture{device: c.Device}
 	if c.ExcludeOwn && e.State().ExcludeOwnAvailable {
 		if e.isDefaultSource(c.Device) {
-			src := e.opt.NewOwnExcluded()
+			src := e.opt.NewOwnExcluded(e.captureReport)
 			err := src.Start(out)
 			if err == nil {
 				log.Print("Aufnahme: alle Ausgabegeräte ohne eigene Sprachausgabe")
@@ -65,6 +68,15 @@ func (e *Engine) isDefaultSource(id string) bool {
 		}
 	}
 	return false
+}
+
+// captureReport zeigt eine Unterbrechung der laufenden Aufnahme an (err) bzw. nimmt den Hinweis zurück (nil).
+func (e *Engine) captureReport(err error) {
+	msg := ""
+	if err != nil {
+		msg = CaptureLostNotice
+	}
+	e.updateNotice(func() { e.lost = msg })
 }
 
 func (e *Engine) setCapture(cp *capture) {

@@ -91,7 +91,7 @@ type Options struct {
 
 	// Für Tests austauschbar:
 	NewSource       func(device string) audio.Source
-	NewOwnExcluded  func() audio.Source // Aufnahme ohne eigene Sprachausgabe, nil = nicht verfügbar
+	NewOwnExcluded  func(report func(error)) audio.Source // Aufnahme ohne eigene Sprachausgabe, nil = nicht verfügbar
 	CaptureDevices  func() ([]audio.Device, error)
 	NewOutput       func(device string) audio.Output
 	PlaybackDevices func() ([]audio.Device, error)
@@ -110,6 +110,8 @@ type Engine struct {
 	subs   map[chan Event]struct{}
 	tr     *transcript // laufende Mitschrift (nil = aus)
 	cap    *capture    // laufende Aufnahme (nil = keine)
+	notice string      // Hinweis aus setNotice; st.Notice stellt lost voran
+	lost   string      // Hinweis auf eine unterbrochene Aufnahme ("" = keine)
 
 	conn   *websocket.Conn // laufende Verbindung (für das Umschalten der Sprachausgabe)
 	out    audio.Output    // offene Sprachausgabe
@@ -214,15 +216,19 @@ func (e *Engine) Subscribe() (<-chan Event, func()) {
 }
 
 func (e *Engine) publish(typ string, v any) {
-	ev := Event{Type: typ, Data: v}
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.publishLocked(typ, v)
+}
+
+func (e *Engine) publishLocked(typ string, v any) {
+	ev := Event{Type: typ, Data: v}
 	for ch := range e.subs {
 		select {
 		case ch <- ev:
 		default:
 		}
 	}
-	e.mu.Unlock()
 }
 
 func (e *Engine) setStatus(status, detail string) {
@@ -234,17 +240,23 @@ func (e *Engine) setStatus(status, detail string) {
 }
 
 // setNotice zeigt einen Hinweis an, der nicht vom Verbindungsstatus überschrieben wird ("" löscht ihn).
-func (e *Engine) setNotice(msg string) {
+func (e *Engine) setNotice(msg string) { e.updateNotice(func() { e.notice = msg }) }
+
+// updateNotice ändert mit set (unter der Sperre) einen Teil des Hinweises und zeigt das Ergebnis an. Der Hinweis auf
+// eine unterbrochene Aufnahme steht getrennt, damit er andere Hinweise weder verdrängt noch von ihnen verdrängt wird.
+func (e *Engine) updateNotice(set func()) {
 	e.mu.Lock()
-	same := e.st.Notice == msg
-	e.st.Notice = msg
-	e.mu.Unlock()
-	if !same {
-		if msg != "" {
-			log.Printf("hinweis: %s", msg)
-		}
-		e.publish(EvNotice, msg)
+	defer e.mu.Unlock()
+	set()
+	msg := joinNotice(e.lost, e.notice)
+	if e.st.Notice == msg {
+		return
 	}
+	e.st.Notice = msg
+	if msg != "" {
+		log.Printf("hinweis: %s", msg)
+	}
+	e.publishLocked(EvNotice, msg) // unter der Sperre, damit die Reihenfolge bei gleichzeitigen Änderungen stimmt
 }
 
 // RefreshDevices liest die Quellen und die Ausgabegeräte neu ein.
@@ -338,9 +350,12 @@ func (e *Engine) loop(ctx context.Context, c Config) {
 		e.setStatus("fehler", err.Error())
 		return
 	}
-	defer src.Stop()
 	e.setCapture(cp)
-	defer e.setCapture(nil)
+	defer func() {
+		src.Stop() // danach meldet die Quelle nichts mehr
+		e.setCapture(nil)
+		e.captureReport(nil)
+	}()
 	source := e.sourceName(c.Device)
 	if cp.excludeOwn {
 		source = "alle Ausgabegeräte ohne eigene Sprachausgabe"

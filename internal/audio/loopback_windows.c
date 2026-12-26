@@ -39,6 +39,10 @@ typedef struct {
     IActivateAudioInterfaceCompletionHandler iface; // muss vorn stehen
     LONG refs;
     HANDLE done;
+    // Parameter der Aktivierung: liegen hier und nicht auf dem Stack, weil Windows sie nach einer
+    // Zeitüberschreitung in activate() noch lesen könnte. Es hält den Handler, bis die Aktivierung fertig ist.
+    pl_params params;
+    PROPVARIANT pv;
 } pl_handler;
 
 static ULONG STDMETHODCALLTYPE handler_addref(IActivateAudioInterfaceCompletionHandler *self) {
@@ -101,16 +105,16 @@ static HRESULT activate(IAudioClient **client) {
         free(h);
         return E_OUTOFMEMORY;
     }
-    pl_params params = {PL_TYPE_PROCESS_LOOPBACK, GetCurrentProcessId(), PL_MODE_EXCLUDE_TREE};
-    PROPVARIANT pv;
-    ZeroMemory(&pv, sizeof(pv));
-    pv.vt = VT_BLOB;
-    pv.blob.cbSize = sizeof(params);
-    pv.blob.pBlobData = (BYTE *)&params;
+    h->params.type = PL_TYPE_PROCESS_LOOPBACK;
+    h->params.target_process = GetCurrentProcessId();
+    h->params.mode = PL_MODE_EXCLUDE_TREE;
+    h->pv.vt = VT_BLOB;
+    h->pv.blob.cbSize = sizeof(h->params);
+    h->pv.blob.pBlobData = (BYTE *)&h->params;
 
     IActivateAudioInterfaceAsyncOperation *op = NULL;
     IUnknown *unk = NULL;
-    HRESULT hr = fn(PL_VIRTUAL_DEVICE, &IID_IAudioClient, &pv, &h->iface, &op);
+    HRESULT hr = fn(PL_VIRTUAL_DEVICE, &IID_IAudioClient, &h->pv, &h->iface, &op);
     if (SUCCEEDED(hr)) {
         HRESULT result = E_FAIL;
         if (WaitForSingleObject(h->done, 5000) != WAIT_OBJECT_0) {

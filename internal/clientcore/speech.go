@@ -92,7 +92,10 @@ func (e *Engine) wantSpeech(c Config) bool {
 		e.setNotice(reason)
 		return false
 	}
-	if n, ok := strings.CutSuffix(e.State().Notice, FeedbackNotice); ok {
+	e.mu.Lock()
+	n, ok := strings.CutSuffix(e.notice, FeedbackNotice)
+	e.mu.Unlock()
+	if ok {
 		e.setNotice(strings.TrimSpace(n)) // Sperre aufgehoben
 	}
 	return c.Speech.Enabled

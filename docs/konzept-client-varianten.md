@@ -180,7 +180,8 @@ Unter Linux gibt es mit `module-null-sink` bzw. einem eigenen PipeWire-Sink eben
 - **Gerätewahl:** nur mit dem Standardgerät als Quelle. Ist ein anderes Gerät gewählt, wird genau dieses normal aufgenommen,
   mit Hinweis und Sperre.
 - **Sperre:** Sie richtet sich nach der laufenden Aufnahme, nicht nach der gespeicherten Einstellung. Startet die Aufnahme nicht,
-  folgt der normale Mitschnitt mit Hinweis und Sperre. Bricht sie ab, wird sie nur in derselben Art neu geöffnet.
+  folgt der normale Mitschnitt mit Hinweis und Sperre. Bricht sie ab, zeigt der Client einen Hinweis und
+  öffnet sie nur in derselben Art neu.
 - **Format:** `GetMixFormat()` und `GetBufferSize()` liefern in diesem Modus nichts Brauchbares. Der Client gibt PCM16 mono 24 kHz vor,
   Windows wandelt um (`AUTOCONVERTPCM`).
 
