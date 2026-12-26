@@ -102,6 +102,11 @@
       <label for="sp-voice">Stimme</label>
       <select id="sp-voice"></select>
     </div>
+    <div id="ex-box" hidden>
+      <div class="row"><label><input type="checkbox" id="ex-own"> Eigene Sprachausgabe nicht aufnehmen (experimentell, gilt ab dem nächsten Start)</label></div>
+      <div class="hint">Nur mit dem Standardgerät als Quelle. Nimmt dann <b>alle</b> Ausgabegeräte auf, nicht nur dieses. Ton aus einem Browser,
+        den der Client selbst gestartet hat, kann dabei fehlen.</div>
+    </div>
     <div class="hint" id="sp-info">Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt.</div>
   </fieldset>
   <fieldset>
@@ -162,6 +167,7 @@ function fillSettings(st) {
   showFiles(st.transcript_files);
   const sp = config.speech || {};
   $("sp-on").checked = !!sp.enabled; $("sp-vol").value = sp.volume ?? 80;
+  $("ex-box").hidden = !st.exclude_own_available; $("ex-own").checked = !!config.exclude_own;
   fillOutputs(st.output_devices, sp.device);
   updateSpeech(st.speech || {});
 }
@@ -181,6 +187,7 @@ function updateSpeech(sp) {
   (sp.voices || []).forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; sel.appendChild(o); });
   sel.value = cur; if (sel.value !== cur) { const o = document.createElement("option"); o.value = cur; o.textContent = cur; sel.appendChild(o); sel.value = cur; }
   $("sp-info").textContent = sp.blocked ? sp.blocked
+    : sp.own_excluded ? (sp.active ? "Läuft. " : "") + "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
     : sp.active ? "Läuft." : running && !sp.available && (config.speech || {}).enabled ? "Der Server bietet gerade keine Sprachausgabe an."
     : "Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt.";
   $("speech-ind").classList.toggle("on", !!sp.active);
@@ -231,7 +238,7 @@ function currentConfig() {
     server: $("server").value.trim(), device: $("device").value,
     transcript: { enabled: $("tr-on").checked, text: $("tr-text").checked, jsonl: $("tr-jsonl").checked,
                   original: $("tr-orig").checked, dir: $("tr-dir").value.trim() },
-    speech: speechConfig(),
+    speech: speechConfig(), exclude_own: $("ex-own").checked,
   });
 }
 $("toggle").onclick = () => running ? api("/api/stop") : api("/api/start", currentConfig());

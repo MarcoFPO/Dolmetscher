@@ -159,12 +159,30 @@ sie wieder aufgenommen, erkannt und erneut „übersetzt“. Das ergibt Doppelun
 | Maßnahme | Plattform | Bewertung |
 |---|---|---|
 | 1. Ausgabegerät ≠ Aufnahmegerät (z. B. Headset), Warnung bzw. Sperre in der Oberfläche | alle | **Pflicht**, einfach |
-| 2. WASAPI-Prozess-Loopback mit Ausschluss des eigenen Prozesses (`loopbackProcessExclude`) | Windows 10 2004+ | sauberste Lösung, braucht einen malgo-Patch oder einen eigenen cgo-Aufruf (Feld fehlt in malgo, siehe 2.) |
+| 2. WASAPI-Prozess-Loopback mit Ausschluss des eigenen Prozesses (`loopbackProcessExclude`) | Windows ab Build 20348 | sauberste Lösung, als experimentelle Einstellung umgesetzt (siehe unten), **noch nicht auf echter Windows-Hardware getestet** |
 | 3. Aufnahme stummschalten, solange die Ausgabe läuft | alle | Notlösung, verliert Originalton |
 | 4. Server verwirft erkannten Text, der der gerade gesprochenen Ausgabe gleicht | Server | Zusatz, unscharf |
 
 Empfehlung: 1 sofort, 2 für Windows im Meilenstein Sprachausgabe, 3 und 4 nur, wenn 1 und 2 nicht reichen.
 Unter Linux gibt es mit `module-null-sink` bzw. einem eigenen PipeWire-Sink ebenfalls eine saubere Trennung. Dafür kommt eine Anleitung in `docs/client-lubuntu.md`.
+
+**Umsetzung von Maßnahme 2** (Einstellung „Eigene Sprachausgabe nicht aufnehmen“, Standard aus):
+
+- **Eigener cgo-Aufruf statt malgo-Patch** (`internal/audio/loopback_windows.c`). Die Felder in malgo durchzureichen genügt nicht:
+  miniaudio 0.11 öffnet Geräte im Desktop-Build über `IMMDeviceEnumerator::GetDevice()`. Das virtuelle Gerät
+  `VAD\Process_Loopback` ist aber nur über `ActivateAudioInterfaceAsync()` erreichbar. Laut
+  [miniaudio #484](https://github.com/mackron/miniaudio/issues/484) wird das erst in 0.12 behoben, nicht mehr in 0.11.x.
+- **Windows-Version:** Microsoft nennt [Build 20348](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params)
+  (Windows Server 2022, bei Arbeitsplatzrechnern also Windows 11). OBS Studio bietet die Funktion ab Build 19041 (Windows 10 2004) an,
+  weil sie dort zu funktionieren scheint. Der Client prüft keine Versionsnummer, sondern ob die Aufnahme startet.
+- **Umfang:** Die Aufnahme hängt an keinem Gerät, sie enthält den Ton **aller** Ausgabegeräte ohne den eigenen Prozess und seine
+  Kindprozesse. Ein Wechsel des Standardgeräts erfordert daher kein Umschalten.
+- **Gerätewahl:** nur mit dem Standardgerät als Quelle. Ist ein anderes Gerät gewählt, wird genau dieses normal aufgenommen,
+  mit Hinweis und Sperre.
+- **Sperre:** Sie richtet sich nach der laufenden Aufnahme, nicht nach der gespeicherten Einstellung. Startet die Aufnahme nicht,
+  folgt der normale Mitschnitt mit Hinweis und Sperre. Bricht sie ab, wird sie nur in derselben Art neu geöffnet.
+- **Format:** `GetMixFormat()` und `GetBufferSize()` liefern in diesem Modus nichts Brauchbares. Der Client gibt PCM16 mono 24 kHz vor,
+  Windows wandelt um (`AUTOCONVERTPCM`).
 
 ## 8. Mitschrift (C)
 

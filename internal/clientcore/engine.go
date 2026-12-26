@@ -75,6 +75,8 @@ type State struct {
 
 	OutputDevices []audio.Device `json:"output_devices"` // Ausgabegeräte der Sprachausgabe
 	Speech        SpeechState    `json:"speech"`
+
+	ExcludeOwnAvailable bool `json:"exclude_own_available"` // Aufnahme ohne eigene Sprachausgabe wählbar (nur Windows)
 }
 
 // MaxEntries begrenzt die im Speicher gehaltenen Übersetzungen.
@@ -89,6 +91,7 @@ type Options struct {
 
 	// Für Tests austauschbar:
 	NewSource       func(device string) audio.Source
+	NewOwnExcluded  func() audio.Source // Aufnahme ohne eigene Sprachausgabe, nil = nicht verfügbar
 	CaptureDevices  func() ([]audio.Device, error)
 	NewOutput       func(device string) audio.Output
 	PlaybackDevices func() ([]audio.Device, error)
@@ -106,6 +109,7 @@ type Engine struct {
 	done   chan struct{}
 	subs   map[chan Event]struct{}
 	tr     *transcript // laufende Mitschrift (nil = aus)
+	cap    *capture    // laufende Aufnahme (nil = keine)
 
 	conn   *websocket.Conn // laufende Verbindung (für das Umschalten der Sprachausgabe)
 	out    audio.Output    // offene Sprachausgabe
@@ -137,6 +141,9 @@ func New(opt Options) *Engine {
 			return &audio.DeviceSource{ID: device}
 		}
 	}
+	if opt.NewOwnExcluded == nil && audio.OwnExcludedSupported {
+		opt.NewOwnExcluded = audio.NewOwnExcludedSource
+	}
 	if opt.CaptureDevices == nil {
 		opt.CaptureDevices = audio.CaptureDevices
 	}
@@ -149,6 +156,7 @@ func New(opt Options) *Engine {
 	e := &Engine{opt: opt, subs: map[chan Event]struct{}{}}
 	e.st = State{Status: "bereit", Version: opt.Version, Config: LoadConfig(opt.Dir), File: opt.File, Level: -90}
 	e.st.TranscriptDir = e.st.Config.Transcript.TranscriptDir(opt.Dir)
+	e.st.ExcludeOwnAvailable = opt.NewOwnExcluded != nil && opt.File == ""
 	e.refreshDevicesLocked()
 	e.st.OutputDevices, _ = opt.PlaybackDevices()
 	return e
@@ -324,20 +332,26 @@ func (e *Engine) loop(ctx context.Context, c Config) {
 		e.setStatus("fehler", NoServer)
 		return
 	}
-	src := e.opt.NewSource(c.Device)
 	audioCh := make(chan []byte, 256)
-	if err := src.Start(audioCh); err != nil {
+	src, cp, err := e.startCapture(c, audioCh)
+	if err != nil {
 		e.setStatus("fehler", err.Error())
 		return
 	}
 	defer src.Stop()
+	e.setCapture(cp)
+	defer e.setCapture(nil)
+	source := e.sourceName(c.Device)
+	if cp.excludeOwn {
+		source = "alle Ausgabegeräte ohne eigene Sprachausgabe"
+	}
 
 	tr, err := openTranscript(c.Transcript, e.opt.Dir, TranscriptHeader{
-		Client: e.opt.Name, Version: e.opt.Version, Server: c.Server, Source: e.sourceName(c.Device), Start: time.Now()})
+		Client: e.opt.Name, Version: e.opt.Version, Server: c.Server, Source: source, Start: time.Now()})
 	if err != nil {
-		e.setNotice(err.Error() + " – Übersetzung läuft ohne Mitschrift")
+		e.setNotice(joinNotice(err.Error()+" – Übersetzung läuft ohne Mitschrift", cp.note))
 	} else {
-		e.setNotice("")
+		e.setNotice(cp.note)
 	}
 	e.mu.Lock()
 	e.tr = tr

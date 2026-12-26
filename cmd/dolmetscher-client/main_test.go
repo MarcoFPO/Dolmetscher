@@ -129,12 +129,12 @@ func (stubSource) Stop()                     {}
 
 func TestConfigEndpoint(t *testing.T) {
 	u, srv, _ := newUI(t)
-	r, _ := http.Post(srv.URL+"/api/config", "application/json", strings.NewReader(`{"transcript":{"enabled":true,"text":true,"original":true,"dir":"/tmp/x"}}`))
+	r, _ := http.Post(srv.URL+"/api/config", "application/json", strings.NewReader(`{"exclude_own":true,"transcript":{"enabled":true,"text":true,"original":true,"dir":"/tmp/x"}}`))
 	var st clientcore.State
 	_ = json.NewDecoder(r.Body).Decode(&st)
 	r.Body.Close()
 	c := u.e.Config()
-	if !c.Transcript.Enabled || !c.Transcript.Original || c.Transcript.Dir != "/tmp/x" || c.Server != clientcore.DefaultServer {
+	if !c.ExcludeOwn || !c.Transcript.Enabled || !c.Transcript.Original || c.Transcript.Dir != "/tmp/x" || c.Server != clientcore.DefaultServer {
 		t.Errorf("Konfiguration %+v", c)
 	}
 	if st.TranscriptDir != "/tmp/x" {

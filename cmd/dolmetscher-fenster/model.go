@@ -78,6 +78,8 @@ func speechInfo(st clientcore.State) string {
 	switch {
 	case st.Speech.Blocked != "":
 		return st.Speech.Blocked
+	case st.Speech.OwnExcluded:
+		return "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
 	case st.Speech.Active:
 		return "Sprachausgabe läuft."
 	case st.Running && st.Config.Speech.Enabled && !st.Speech.Available:
