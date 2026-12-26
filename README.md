@@ -15,8 +15,8 @@ Windows/Linux-Client                         KI-Server (GPU, gufo)
   `beenden` (Beenden-Knopf) oder `signal` (Strg+C, SIGTERM, SIGHUP). Der Server übersetzt den Rest und protokolliert
   „client hat sitzung beendet grund=…“. Endet die Verbindung ohne Stop (Absturz, `kill -9`, Netz weg), gilt das als
   Verbindungsabbruch, nicht als Fehler. Clients bis 0.1.2 senden kein Stop-Signal, das bei ihnen auch nie ankam.
-- Sprache wird automatisch erkannt (Nemotron: 40 Sprachen). Der Originaltext geht nicht an den Client zurück,
-  landet aber in der Mitschrift auf dem Server (`/var/lib/dolmetscher/protokolle/<sitzung>.jsonl`).
+- Sprache wird automatisch erkannt (Nemotron: 40 Sprachen). Der Originaltext landet in der Mitschrift auf dem Server
+  (`/var/lib/dolmetscher/protokolle/<sitzung>.jsonl`). An den Client geht er nur auf Anforderung (`hello.want_original`, siehe Mitschrift).
 
 ## Abschnittsbildung (Server)
 Die Spracherkennung liefert live Zwischentexte mit Satzzeichen, die nachträglich nicht mehr geändert werden.
@@ -43,7 +43,7 @@ Ein **fester Pegel** als Sprach-Erkennung funktioniert nicht: leise Quellen (get
 | `cmd/dolmetscher-client/` | Variante A: Web-Client (lokale HTML-Oberfläche) |
 | `cmd/dolmetscher-fenster/` | Variante B: Fenster-Client (eigenes Fenster, [Gio](https://gioui.org)) |
 
-Konzept und Planung: [docs/konzept-client-varianten.md](docs/konzept-client-varianten.md), GitHub-Epic #17.
+Konzept und Planung: [docs/konzept-client-varianten.md](docs/konzept-client-varianten.md). Offene Punkte: [GitHub-Issues](https://github.com/MarcoFPO/Dolmetscher/issues).
 
 ## Bauen, installieren
 ```sh
@@ -95,7 +95,7 @@ eindeutig bestimmen, sperrt der Client die Sprachausgabe. Abhilfe sind Kopfhöre
 ## Server-Dienste auf dem KI-Server
 | Dienst | Port | Konfiguration |
 |---|---|---|
-| `dolmetscher.service` (User `dolmetscher`) | 8090 (keine Host-Firewall, Schutz durch WI-FW01) | `/etc/default/dolmetscher` (`dolmetscher-server -h`) |
+| `dolmetscher.service` (User `dolmetscher`) | 8090 | `/etc/default/dolmetscher` (`dolmetscher-server -h`) |
 | `gufo-asr.service` (User `gufo`) | 127.0.0.1:8091 | `/etc/default/gufo-asr` |
 | `gufo.service` | 8080 | `/etc/default/gufo` (`--sessions 3`) |
 | `gufo-tts.service` (User `gufo`, Qwen3-TTS) | 127.0.0.1:8092 | `/etc/default/gufo-tts` (Stimmen `deutsch`, `deutsch2`; Einrichtung im Projekt KI-Server) |
