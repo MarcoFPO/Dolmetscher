@@ -34,7 +34,7 @@ function add(e) {
   const list = $("list");
   const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
   list.querySelectorAll("p:not(.old)").forEach((p, i, all) => { if (i < all.length - 2) p.className = "old"; });
-  const p = document.createElement("p"); p.textContent = e.text; list.appendChild(p);
+  const p = document.createElement("p"); p.textContent = e.text; p.lang = e.lang; list.appendChild(p);
   while (list.children.length > KEEP) list.firstChild.remove();
   if (atEnd) list.scrollTop = list.scrollHeight;
 }

@@ -1,4 +1,4 @@
-// dolmetscher-fenster (Variante B, Fenster-Client): zeigt die deutsche Übersetzung der Lautsprecher-Ausgabe
+// dolmetscher-fenster (Variante B, Fenster-Client): zeigt die Übersetzung der Lautsprecher-Ausgabe (Vorgabe Deutsch)
 // in einem eigenen, frei skalierbaren Fenster (Gio). Die Logik liegt in internal/clientcore.
 package main
 

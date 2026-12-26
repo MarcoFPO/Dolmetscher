@@ -87,7 +87,7 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!DOCTYPE html><html lang="de"><meta charset="utf-8"><title>Dolmetscher</title>
 <body style="font:16px system-ui;max-width:640px;margin:40px auto;line-height:1.5">
-<h1>Dolmetscher</h1><p>Live-Übersetzung der Lautsprecher-Ausgabe ins Deutsche. Client herunterladen und starten.
+<h1>Dolmetscher</h1><p>Live-Übersetzung der Lautsprecher-Ausgabe, Vorgabe Deutsch; die Zielsprache ist im Client wählbar. Client herunterladen und starten.
 Server-Adresse im Client: <code id="h"></code></p>
 <script>document.getElementById("h").textContent="ws://"+location.host+"/ws"</script>
 <h2>Fenster-Client</h2><p>Eigenes kleines Fenster, Größe frei veränderbar, Schrift mit Strg +/−.</p>
@@ -183,7 +183,7 @@ type job struct {
 	audioMs int64
 	text    string
 	reason  string
-	lang    language // Zielsprache beim Bilden des Abschnitts
+	lang    proto.Language // Zielsprache beim Bilden des Abschnitts
 }
 
 type sess struct {
@@ -203,13 +203,13 @@ type sess struct {
 	asr   *websocket.Conn
 
 	mu         sync.Mutex
-	lang       language  // Zielsprache für neue Abschnitte
-	itemText   string    // alle Zwischentexte seit dem letzten Commit
-	flushed    int       // davon bereits zur Übersetzung gegeben (Bytes)
-	lastDelta  time.Time // letzter Zwischentext
-	itemAudio  int64     // Audio seit dem letzten Commit (ms)
-	audioMark  int64     // Audio-Stand beim letzten Flush (ms)
-	committing bool      // Commit gesendet, Endtext steht aus
+	lang       proto.Language // Zielsprache für neue Abschnitte
+	itemText   string         // alle Zwischentexte seit dem letzten Commit
+	flushed    int            // davon bereits zur Übersetzung gegeben (Bytes)
+	lastDelta  time.Time      // letzter Zwischentext
+	itemAudio  int64          // Audio seit dem letzten Commit (ms)
+	audioMark  int64          // Audio-Stand beim letzten Flush (ms)
+	committing bool           // Commit gesendet, Endtext steht aus
 	speaking   bool
 	stopReason string // Grund aus dem Stop-Signal des Clients ("" = keins erhalten)
 }
@@ -256,12 +256,12 @@ func (s *sess) run(parent context.Context) error {
 	if s.wantSpeech != nil {
 		s.sp, ready.Speech = newSpeaker(ctx, s, s.wantSpeech)
 	}
-	s.lang, _ = findLanguage(proto.DefaultLang)
+	s.lang, _ = proto.FindLanguage(proto.Languages, proto.DefaultLang)
 	if s.wantLang == "" {
 		s.wantLang = proto.DefaultLang
 	}
 	lang, hint := s.setLang(s.wantLang)
-	ready.TargetLang, ready.Languages, ready.Message = lang.code, languageList(), hint
+	ready.TargetLang, ready.Languages, ready.Message = lang.Code, proto.Languages, hint
 	s.send(ready)
 
 	trDone := make(chan struct{})
@@ -319,13 +319,13 @@ func (s *sess) pump(ctx context.Context, asrErr <-chan error) error {
 				lang := s.lang
 				s.mu.Unlock()
 				if hint := s.speechHint(lang); hint != "" && !was {
-					s.send(proto.Msg{Type: proto.TypeTargetLang, TargetLang: lang.code, Message: hint})
+					s.send(proto.Msg{Type: proto.TypeTargetLang, TargetLang: lang.Code, Message: hint})
 				}
 			}
 			if json.Unmarshal(data, &m) == nil && m.Type == proto.TypeTargetLang {
 				lang, hint := s.setLang(m.TargetLang)
-				s.log.Info("zielsprache", "code", lang.code)
-				s.send(proto.Msg{Type: proto.TypeTargetLang, TargetLang: lang.code, Message: hint})
+				s.log.Info("zielsprache", "code", lang.Code)
+				s.send(proto.Msg{Type: proto.TypeTargetLang, TargetLang: lang.Code, Message: hint})
 			}
 			continue
 		}
@@ -611,7 +611,7 @@ func (s *sess) translator(ctx context.Context) {
 		}
 		seq := int(s.seq.Add(1))
 		lat := time.Since(j.tFlush).Milliseconds()
-		out := proto.Msg{Type: proto.TypeTranslation, Seq: seq, Text: text, TargetLang: j.lang.code, LatencyMs: lat, AudioMs: j.audioMs}
+		out := proto.Msg{Type: proto.TypeTranslation, Seq: seq, Text: text, TargetLang: j.lang.Code, LatencyMs: lat, AudioMs: j.audioMs}
 		if s.wantOriginal {
 			out.Original = j.text
 		}
@@ -627,10 +627,10 @@ func (s *sess) translator(ctx context.Context) {
 		s.log.Info("übersetzt", "seq", seq, "grund", j.reason, "latency_ms", lat, "audio_ms", j.audioMs, "zeichen", len([]rune(j.text)))
 		if logf != nil {
 			field := "deutsch" // seit jeher das Feld für deutsche Übersetzungen
-			if j.lang.code != proto.DefaultLang {
+			if j.lang.Code != proto.DefaultLang {
 				field = "uebersetzung"
 			}
-			b, _ := json.Marshal(map[string]any{"ts": time.Now().Format(time.RFC3339Nano), "seq": seq, "original": j.text, field: text, "zielsprache": j.lang.code, "latency_ms": lat, "audio_ms": j.audioMs, "grund": j.reason})
+			b, _ := json.Marshal(map[string]any{"ts": time.Now().Format(time.RFC3339Nano), "seq": seq, "original": j.text, field: text, "zielsprache": j.lang.Code, "latency_ms": lat, "audio_ms": j.audioMs, "grund": j.reason})
 			_, _ = logf.Write(append(b, '\n'))
 		}
 		hist = append(hist, j.text)
@@ -642,7 +642,7 @@ func (s *sess) translator(ctx context.Context) {
 
 var llmClient = &http.Client{Timeout: 60 * time.Second}
 
-func translate(ctx context.Context, lang language, user string) (string, error) {
+func translate(ctx context.Context, lang proto.Language, user string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model": cfg.llmModel,
 		"messages": []map[string]string{

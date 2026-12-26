@@ -30,6 +30,7 @@ const (
 	EvTranscript    = "transcript"     // []string: Dateien der laufenden Mitschrift
 	EvSpeech        = "speech"         // SpeechState
 	EvSpeechSkipped = "speech_skipped" // int: seq eines nicht gesprochenen Satzes
+	EvTarget        = "target"         // TargetState
 )
 
 // Event wird an alle Abonnenten verteilt (JSON wie bisher an die Web-Oberfläche).
@@ -50,6 +51,7 @@ type Entry struct {
 	Time      string `json:"time"`
 	Text      string `json:"text"`
 	Original  string `json:"original,omitempty"`
+	Lang      string `json:"lang"` // Sprache von Text, ISO 639-1
 	LatencyMs int64  `json:"latency_ms"`
 	AudioMs   int64  `json:"audio_ms,omitempty"`
 
@@ -75,6 +77,7 @@ type State struct {
 
 	OutputDevices []audio.Device `json:"output_devices"` // Ausgabegeräte der Sprachausgabe
 	Speech        SpeechState    `json:"speech"`
+	Target        TargetState    `json:"target"` // Zielsprache
 
 	ExcludeOwnAvailable bool `json:"exclude_own_available"` // Aufnahme ohne eigene Sprachausgabe wählbar (nur Windows)
 }
@@ -110,14 +113,18 @@ type Engine struct {
 	subs   map[chan Event]struct{}
 	tr     *transcript // laufende Mitschrift (nil = aus)
 	cap    *capture    // laufende Aufnahme (nil = keine)
-	notice string      // Hinweis aus setNotice; st.Notice stellt lost voran
+	notice string      // Hinweis aus setNotice; st.Notice stellt lost voran und hängt st.Target.Hint an
 	lost   string      // Hinweis auf eine unterbrochene Aufnahme ("" = keine)
 
-	// spMu ordnet SetSpeech sowie Beginn und Ende einer Verbindung: Sonst könnte SetSpeech die Ausgabe erst nach dem
+	onlyGerman bool   // verbundener Server kennt keine Zielsprachen
+	targetMsg  string // Hinweis des Servers zur Zielsprache
+	speechOn   bool   // Server soll sprechen (zuletzt gesendet)
+
+	// spMu ordnet SetSpeech, SetTargetLang sowie Beginn und Ende einer Verbindung: Sonst könnte SetSpeech die Ausgabe erst nach dem
 	// Ende der Verbindung öffnen, und die nächste spräche ungeprüft darauf weiter. Wird vor mu gesperrt.
 	spMu   sync.Mutex
 	speech SpeechConfig    // Sprachausgabe der laufenden Sitzung: vom Start bzw. zuletzt aus SetSpeech
-	conn   *websocket.Conn // laufende Verbindung (für das Umschalten der Sprachausgabe)
+	conn   *websocket.Conn // laufende Verbindung (für das Umschalten von Sprachausgabe und Zielsprache)
 	out    audio.Output    // offene Sprachausgabe
 	outDev string          // Gerät von out
 	player *audio.Player
@@ -163,6 +170,8 @@ func New(opt Options) *Engine {
 	e := &Engine{opt: opt, subs: map[chan Event]struct{}{}}
 	e.st = State{Status: "bereit", Version: opt.Version, Config: LoadConfig(opt.Dir), File: opt.File, Level: -90}
 	e.st.TranscriptDir = e.st.Config.Transcript.TranscriptDir(opt.Dir)
+	e.st.Target.Languages = proto.Languages
+	e.setWantedLang(e.st.Config.TargetLang)
 	e.st.ExcludeOwnAvailable = opt.NewOwnExcluded != nil && opt.File == ""
 	e.refreshDevicesLocked()
 	e.st.OutputDevices, _ = opt.PlaybackDevices()
@@ -181,6 +190,7 @@ func (e *Engine) State() State {
 	s.Entries = append([]Entry(nil), e.st.Entries...)
 	s.OutputDevices = append([]audio.Device(nil), e.st.OutputDevices...)
 	s.Speech.Voices = append([]string(nil), e.st.Speech.Voices...)
+	s.Target = e.st.Target.clone()
 	return s
 }
 
@@ -195,6 +205,9 @@ func (e *Engine) Config() Config {
 func (e *Engine) SetConfig(c Config) error {
 	if c.Server == "" {
 		c.Server = DefaultServer
+	}
+	if c.TargetLang == "" {
+		c.TargetLang = proto.DefaultLang
 	}
 	e.mu.Lock()
 	e.st.Config = c
@@ -247,13 +260,13 @@ func (e *Engine) setStatus(status, detail string) {
 // setNotice zeigt einen Hinweis an, der nicht vom Verbindungsstatus überschrieben wird ("" löscht ihn).
 func (e *Engine) setNotice(msg string) { e.updateNotice(func() { e.notice = msg }) }
 
-// updateNotice ändert mit set (unter der Sperre) einen Teil des Hinweises und zeigt das Ergebnis an. Der Hinweis auf
-// eine unterbrochene Aufnahme steht getrennt, damit er andere Hinweise weder verdrängt noch von ihnen verdrängt wird.
+// updateNotice ändert mit set (unter der Sperre) einen Teil des Hinweises und zeigt das Ergebnis an. Die Hinweise auf
+// eine unterbrochene Aufnahme und zur Zielsprache stehen getrennt, damit keiner die anderen verdrängt.
 func (e *Engine) updateNotice(set func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	set()
-	msg := joinNotice(e.lost, e.notice)
+	msg := joinNotice(joinNotice(e.lost, e.notice), e.st.Target.Hint)
 	if e.st.Notice == msg {
 		return
 	}
@@ -309,6 +322,7 @@ func (e *Engine) Start(c Config) {
 	}
 	c = e.Config()
 	e.setSessionSpeech(c.Speech)
+	e.setWantedLang(c.TargetLang)
 	e.spMu.Unlock()
 	ctx, cancel := context.WithCancelCause(context.Background())
 	done := make(chan struct{})
@@ -432,7 +446,7 @@ func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte, r
 	conn.SetReadLimit(1 << 20)
 	c.Speech = e.sessionSpeech() // während der Sitzung geänderte Sprachausgabe gilt auch nach einer Wiederverbindung
 	want := e.wantSpeech(c)
-	hello0 := proto.Msg{Type: proto.TypeHello, Client: e.opt.Name, Version: proto.Version, SampleRate: proto.SampleRate,
+	hello0 := proto.Msg{Type: proto.TypeHello, Client: e.opt.Name, Version: proto.Version, SampleRate: proto.SampleRate, TargetLang: e.wantedLang(),
 		WantOriginal: c.Transcript.Enabled && c.Transcript.Original,
 		Speech:       &proto.Speech{Enabled: want, Voice: c.Speech.Voice, SampleRate: proto.SampleRate}}
 	if err := wsjson.Write(ctx, conn, hello0); err != nil {
@@ -455,8 +469,8 @@ func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte, r
 	*ready = time.Now()
 	e.setStatus("läuft", "verbunden, Sitzung "+hello.Session)
 	e.transcriptErr(e.transcriptOf().connected(hello.Session, time.Now()))
-	e.speechBegin(ctx, c, conn, hello0.Speech, hello.Speech)
-	defer e.speechFinish()
+	e.connBegin(ctx, c, conn, hello0, hello)
+	defer e.connFinish()
 	for drained := false; !drained; { // Audio aus der Zeit ohne Verbindung verwerfen
 		select {
 		case <-audioCh:
@@ -551,7 +565,10 @@ func (e *Engine) receive(ctx context.Context, conn *websocket.Conn) error {
 			e.speechEnd(m)
 		case proto.TypeTranslation:
 			now := time.Now()
-			en := Entry{Seq: m.Seq, Time: now.Format("15:04:05"), Text: m.Text, Original: m.Original, LatencyMs: m.LatencyMs, AudioMs: m.AudioMs}
+			if m.TargetLang == "" {
+				m.TargetLang = proto.DefaultLang // Server ohne wählbare Zielsprache
+			}
+			en := Entry{Seq: m.Seq, Time: now.Format("15:04:05"), Text: m.Text, Lang: m.TargetLang, Original: m.Original, LatencyMs: m.LatencyMs, AudioMs: m.AudioMs}
 			e.transcriptErr(e.transcriptOf().add(en, now))
 			e.mu.Lock()
 			e.st.Entries = append(e.st.Entries, en)
@@ -567,6 +584,8 @@ func (e *Engine) receive(ctx context.Context, conn *websocket.Conn) error {
 				e.mu.Unlock()
 				e.publish(EvSpeaking, *m.Speaking)
 			}
+		case proto.TypeTargetLang:
+			e.targetConfirmed(m)
 		case proto.TypeError:
 			e.setStatus("läuft", "Hinweis vom Server: "+m.Message)
 		}

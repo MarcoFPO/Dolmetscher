@@ -59,17 +59,32 @@ func (f *fakeTTSServer) languages() string {
 	return strings.Join(f.langs, ",")
 }
 
+func TestTTSNamesMatchLanguages(t *testing.T) {
+	n := 0
+	for _, l := range proto.Languages {
+		if l.Speech != (ttsNames[l.Code] != "") {
+			t.Errorf("%s: Speech %v, gufo-tts %q", l.Code, l.Speech, ttsNames[l.Code])
+		}
+		if l.Speech {
+			n++
+		}
+	}
+	if n != len(ttsNames) {
+		t.Errorf("%d Sprachen mit Sprachausgabe, %d Namen", n, len(ttsNames))
+	}
+}
+
 func TestSystemPrompt(t *testing.T) {
 	// Der deutsche Prompt ist erprobt und darf sich nicht ändern.
 	const german = "Du bist ein Simultandolmetscher. Übersetze den Abschnitt aus einer laufenden Audio-Transkription ins Deutsche. " +
 		"Die Transkription kann Erkennungsfehler enthalten und mitten im Satz beginnen oder enden – übersetze sinngemäß und natürlich. " +
 		"Gib ausschließlich die deutsche Übersetzung des Abschnitts aus, ohne Erklärungen, Anführungszeichen oder Kommentare. " +
 		"Ist der Abschnitt bereits Deutsch, gib ihn sprachlich bereinigt aus."
-	de, _ := findLanguage("de")
+	de, _ := proto.FindLanguage(proto.Languages, "de")
 	if got := systemPrompt(de); got != german {
 		t.Errorf("deutscher Prompt geändert: %q", got)
 	}
-	da, _ := findLanguage("da")
+	da, _ := proto.FindLanguage(proto.Languages, "da")
 	for _, want := range []string{"ins Dänische.", "die dänische Übersetzung", "bereits Dänisch,"} {
 		if got := systemPrompt(da); !strings.Contains(got, want) || strings.Contains(got, "eutsch") {
 			t.Errorf("%q fehlt oder Deutsch genannt: %q", want, got)

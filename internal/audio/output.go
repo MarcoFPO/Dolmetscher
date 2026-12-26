@@ -80,7 +80,7 @@ func (o *DeviceOutput) Stop() {
 }
 
 // Feedback prüft, ob die Sprachausgabe auf output wieder in der Aufnahme capture landen würde
-// (Rückkopplung: die deutsche Ausgabe würde erneut erkannt und übersetzt). Leere IDs stehen für
+// (Rückkopplung: die eigene Ausgabe würde erneut erkannt und übersetzt). Leere IDs stehen für
 // das Standardgerät. Lässt sich das Gerät nicht sicher bestimmen, gilt es als Rückkopplung.
 func Feedback(captureID, outputID string, captures, outputs []Device) bool {
 	out, ok := resolve(outputID, outputs)

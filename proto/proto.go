@@ -61,13 +61,6 @@ type Speech struct {
 	Default   string   `json:"default,omitempty"` // Stimme, wenn der Client keine wählt
 }
 
-// Language ist eine wählbare Zielsprache in ready.languages.
-type Language struct {
-	Code   string `json:"code"`   // ISO 639-1
-	Name   string `json:"name"`   // deutscher Anzeigename
-	Speech bool   `json:"speech"` // Sprachausgabe möglich, sofern ready.speech.available; sonst nur Text
-}
-
 // Msg ist die gemeinsame Hülle aller Text-Nachrichten.
 type Msg struct {
 	Type string `json:"type"`

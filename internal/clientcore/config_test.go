@@ -15,7 +15,7 @@ func TestConfigDefaultsAndRoundTrip(t *testing.T) {
 	if c := LoadConfig(dir); c.Server != DefaultServer {
 		t.Errorf("Vorgabe Server = %q", c.Server)
 	}
-	want := Config{Server: "ws://x:1/ws", Device: "dev1"}
+	want := Config{Server: "ws://x:1/ws", Device: "dev1", TargetLang: "en"}
 	if err := SaveConfig(dir, want); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestConfigOldFileAndEmptyServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := LoadConfig(dir)
-	if c.Server != DefaultServer || c.Device != "d" {
+	if c.Server != DefaultServer || c.Device != "d" || c.TargetLang != "de" {
 		t.Errorf("geladen %+v", c)
 	}
 	e := New(Options{Dir: dir, CaptureDevices: noDevices})

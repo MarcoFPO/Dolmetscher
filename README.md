@@ -1,15 +1,17 @@
-# Dolmetscher – Live-Übersetzung der Lautsprecher-Ausgabe ins Deutsche
+# Dolmetscher – Live-Übersetzung der Lautsprecher-Ausgabe
+
+Übersetzt wird ins Deutsche (Vorgabe) oder in eine von 19 weiteren Zielsprachen, siehe [Zielsprache](#zielsprache).
 
 ```
 Windows/Linux-Client                         KI-Server (GPU, gufo)   
  Lautsprecher-Mitschnitt ──WebSocket────────► dolmetscher.service (:8090)
   (WASAPI-Loopback /      Audio PCM16 24 kHz    ├─► gufo-asr (Nemotron 3.5 ASR, 127.0.0.1:8091, live)
-   Pulse-/PipeWire-        ◄── Übersetzung      └─► gufo (Qwen4, :8080) → Deutsch
+   Pulse-/PipeWire-        ◄── Übersetzung      └─► gufo (Qwen4, :8080) → Zielsprache
    Monitor)
  Oberfläche im Browser (http://127.0.0.1:8765)
 ```
 
-- **Eine** Verbindung je Client: Audio hin, übersetzter Text zurück (Vorgabe Deutsch, siehe Zielsprache; Protokoll: `proto/proto.go`).
+- **Eine** Verbindung je Client: Audio hin, übersetzter Text zurück (Protokoll: `proto/proto.go`).
 - Immer nur **eine** Sitzung gleichzeitig; ein weiterer Client bekommt „belegt“ und versucht es später erneut.
 - Sitzungsende (seit 0.1.3, Protokoll 2): Der Client sendet `{"type":"stop","reason":…}` mit `benutzer` (Stop-Knopf),
   `beenden` (Beenden-Knopf) oder `signal` (Strg+C, SIGTERM, SIGHUP). Der Server übersetzt den Rest und protokolliert
@@ -68,6 +70,8 @@ gleichzeitig (Sperre auf 127.0.0.1:8764).
 - ♪ in der Kopfzeile (oder F3) öffnet die Auswahl des Ausgabegeräts mit Ein/Aus fürs Vorlesen. Der Knopf zeigt das Gerät
   und wird gelb, wenn die Ausgabe gesperrt ist oder das Gerät fehlt. In schmalen Fenstern bleibt nur ♪; Pegel und A−/A+
   entfallen dort.
+- Der Sprachknopf links daneben (oder F4) öffnet die Auswahl der Zielsprache. Er zeigt die Sprache, in schmalen Fenstern
+  ihren Code (`DE`), und wird gelb, wenn es einen Hinweis dazu gibt.
 - ⚙ Einstellungen: Server, Quelle, Mitschrift, Fenster; unter Windows auch „immer im Vordergrund“.
 - Größe und Schrift werden beim Schließen in `config.json` gespeichert (Abschnitt `window`). Die Fensterposition
   speichert Gio nicht, die legt das Betriebssystem fest.
@@ -95,6 +99,16 @@ dürfen so dasselbe Gerät benutzen. Gilt ab dem nächsten Start der Übersetzun
 - Windows lässt auch den Ton von Kindprozessen weg. Beim Web-Client kann das den Browser treffen, den er selbst geöffnet hat
   (ungeprüft). Abhilfe: den Browser vorher öffnen oder den Client mit `-no-browser` starten.
 
+<a id="zielsprache"></a>**Zielsprache** (beide Varianten): Auswahl in der Kopfzeile, auch während der Übersetzung; sie gilt ab dem nächsten Satz
+und wird gespeichert (`target_lang` in `config.json`, Vorgabe `de`). „(nur Text)“ heißt: Diese Sprache wird nicht vorgelesen.
+Ist „vorlesen“ dabei eingeschaltet, erscheint ein Hinweis. Ein älterer Server kann nur Deutsch; der Client weist dann darauf
+hin und behält die gewählte Sprache für später.
+
+Schrift im Fenster-Client: Lateinische Sprachen, Griechisch und Kyrillisch bringt er selbst mit. Für Chinesisch, Japanisch und
+Koreanisch braucht er eine passende Systemschrift, sonst erscheinen Kästchen. Unter Linux reicht `fonts-noto-cjk` (damit
+geprüft). Unter Windows durchsucht er die installierten Schriften; das ist dort noch nicht getestet. Im Web-Client wählt der
+Browser die Schrift, auch er braucht dafür eine auf dem System.
+
 **Web-Client** (`dolmetscher-client-…`):
 - Windows: `dolmetscher-client-windows-amd64.exe` starten (kein Konsolenfenster). Quelle = „Lautsprecher: …“ (WASAPI-Loopback).
 - Linux: `chmod +x dolmetscher-client-linux-amd64 && ./dolmetscher-client-linux-amd64`. Schritt-für-Schritt-Anleitung für Lubuntu: [docs/client-lubuntu.md](docs/client-lubuntu.md). Quelle = „Monitor of …“
@@ -107,6 +121,8 @@ dürfen so dasselbe Gerät benutzen. Gilt ab dem nächsten Start der Übersetzun
 - **Mitschrift** (seit 0.2.0, Standard aus): eine Datei je Sitzung `dolmetscher-JJJJMMTT-HHMMSS.txt` und/oder `.jsonl`
   im Ordner `mitschriften/` des Konfigordners (oder frei wählbar). Jeder Satz wird sofort geschrieben. Optional mit
   Originaltext: dann fordert der Client ihn beim Server an (`hello.want_original`, Antwort im Feld `original`).
+  Die Zielsprache steht in der `.jsonl` je Satz als Code im Feld `zielsprache`, in der `.txt` in einer eigenen Zeile
+  (`# HH:MM:SS Zielsprache Englisch (en)`), sobald sie wechselt; ohne diese Zeile ist es Deutsch.
 
 ## Server-Dienste auf dem KI-Server
 | Dienst | Port | Konfiguration |

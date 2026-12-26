@@ -367,13 +367,13 @@ func TestSpeakerQueueFull(t *testing.T) {
 	s.sendHook = func(m proto.Msg) { mu.Lock(); sent = append(sent, m); mu.Unlock() }
 	sp := &speaker{s: s, voices: []string{"deutsch"}, q: make(chan speechJob, cfg.ttsQueue), voice: "deutsch"}
 	sp.set(proto.Speech{Enabled: true, SampleRate: 16000}) // falsche Abtastrate: bleibt aus
-	sp.enqueue(1, "a", languages[0])
+	sp.enqueue(1, "a", proto.Languages[0])
 	if len(sp.q) != 0 {
 		t.Error("trotz falscher Abtastrate eingereiht")
 	}
 	sp.set(proto.Speech{Enabled: true})
-	sp.enqueue(1, "a", languages[0])
-	sp.enqueue(2, "b", languages[0]) // Schlange voll
+	sp.enqueue(1, "a", proto.Languages[0])
+	sp.enqueue(2, "b", proto.Languages[0]) // Schlange voll
 	mu.Lock()
 	if len(sent) != 1 || sent[0].Type != proto.TypeSpeechEnd || sent[0].Seq != 2 || !sent[0].Skipped {
 		t.Errorf("gesendet: %+v", sent)
@@ -385,7 +385,7 @@ func TestSpeakerQueueFull(t *testing.T) {
 	if len(sp.q) != 0 || !sp.closed.Load() {
 		t.Error("Schlange nach Sitzungsende nicht geleert")
 	}
-	sp.enqueue(3, "c", languages[0])
+	sp.enqueue(3, "c", proto.Languages[0])
 	if len(sp.q) != 0 {
 		t.Error("nach Sitzungsende eingereiht")
 	}

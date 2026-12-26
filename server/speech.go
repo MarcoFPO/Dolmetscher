@@ -66,7 +66,7 @@ func ttsVoices(ctx context.Context) ([]string, error) {
 type speechJob struct {
 	seq    int
 	text   string
-	lang   language
+	lang   proto.Language
 	queued time.Time
 }
 
@@ -126,8 +126,8 @@ func (sp *speaker) set(w proto.Speech) {
 
 // enqueue nimmt einen übersetzten Satz zur Sprachausgabe an. Ist die Warteschlange voll, fällt der Satz weg.
 // Sprachen ohne Sprachausgabe werden still übergangen; den Hinweis gibt es einmal beim Umschalten (speechHint).
-func (sp *speaker) enqueue(seq int, text string, lang language) {
-	if lang.tts == "" || !sp.on.Load() || sp.closed.Load() {
+func (sp *speaker) enqueue(seq int, text string, lang proto.Language) {
+	if !lang.Speech || !sp.on.Load() || sp.closed.Load() {
 		return
 	}
 	select {
@@ -200,8 +200,8 @@ func (sp *speaker) speak(ctx context.Context, j speechJob) {
 func (sp *speaker) stream(ctx context.Context, j speechJob, voice string) (int, error) {
 	speech := map[string]any{"model": cfg.ttsModel, "input": j.text, "voice": voice,
 		"stream_format": "sse", "response_format": "pcm"}
-	if j.lang.code != proto.DefaultLang { // für Deutsch bleibt die Anfrage ohne dieses Feld
-		speech["language"] = j.lang.tts
+	if j.lang.Code != proto.DefaultLang { // für Deutsch bleibt die Anfrage ohne dieses Feld
+		speech["language"] = ttsNames[j.lang.Code]
 	}
 	body, _ := json.Marshal(speech)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, cfg.ttsURL+"/v1/audio/speech", bytes.NewReader(body))

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"dolmetscher/proto"
 )
 
 // DefaultServer ist die Vorgabe für neue Installationen. Im Quelltext leer; build.sh setzt sie aus
@@ -23,6 +25,7 @@ type Config struct {
 	Transcript TranscriptConfig `json:"transcript"`
 	Window     WindowConfig     `json:"window"`
 	Speech     SpeechConfig     `json:"speech"`
+	TargetLang string           `json:"target_lang"` // Zielsprache, ISO 639-1
 
 	ExcludeOwn bool `json:"exclude_own"` // experimentell, nur Windows: Aufnahme ohne die eigene Sprachausgabe
 }
@@ -39,7 +42,7 @@ type WindowConfig struct {
 
 // DefaultConfig liefert die Vorgaben.
 func DefaultConfig() Config {
-	return Config{Server: DefaultServer, Transcript: DefaultTranscriptConfig(), Speech: DefaultSpeechConfig()}
+	return Config{Server: DefaultServer, Transcript: DefaultTranscriptConfig(), Speech: DefaultSpeechConfig(), TargetLang: proto.DefaultLang}
 }
 
 // DefaultDir ist der Konfigordner: %AppData%\dolmetscher bzw. ~/.config/dolmetscher.
@@ -59,6 +62,9 @@ func LoadConfig(dir string) Config {
 	}
 	if c.Server == "" {
 		c.Server = DefaultServer
+	}
+	if c.TargetLang == "" {
+		c.TargetLang = proto.DefaultLang
 	}
 	return c
 }

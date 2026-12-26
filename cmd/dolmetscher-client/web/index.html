@@ -21,7 +21,7 @@
   .group { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .group select { min-width: 0; max-width: 240px; }
   .group label { white-space: nowrap; }
-  #sp-device.warn { border-color: var(--warn); }
+  #sp-device.warn, #lang.warn { border-color: var(--warn); }
   #sp-hint { padding: 6px 16px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--warn); font-size: 13px; font-weight: 600; }
   #sp-hint:empty { display: none; }
   @media (max-width: 640px) { /* schmal: Titel und Knöpfe oben, darunter je Auswahl eine volle Zeile */
@@ -30,7 +30,7 @@
     #toggle, #gear { order: -1; }
     #gear span { display: none; }
     .group { flex: 1 1 100%; }
-    .group > label:first-child { width: 56px; }
+    .group > label:first-child { width: 80px; }
     .group select, input#server { flex: 1; width: 0; max-width: none; }
     .bar { flex-wrap: wrap; gap: 6px 12px; padding: 6px 10px; }
     #sp-hint { padding: 6px 10px; }
@@ -91,6 +91,10 @@
     <select id="device"></select>
     <button id="refresh" title="Quellen neu einlesen">↻</button>
   </div>
+  <div class="group" title="Gilt ab dem nächsten Satz, auch während der Übersetzung">
+    <label for="lang">Zielsprache</label>
+    <select id="lang" aria-describedby="notice"></select>
+  </div>
   <div class="group" title="Wirkt sofort, auch während der Übersetzung">
     <label for="sp-device">Ausgabe</label>
     <select id="sp-device" aria-describedby="sp-hint"></select>
@@ -148,7 +152,7 @@
   <span id="speech-ind" title="Sprachausgabe">🔊</span>
   <span title="Pegel der Quelle">Pegel</span><div class="meter"><div id="level"></div></div>
 </div>
-<main id="list"><div class="empty" id="empty">Noch keine Übersetzung. Quelle wählen und „Start“ drücken –<br>alles, was über die Lautsprecher läuft, erscheint hier auf Deutsch.</div></main>
+<main id="list"><div class="empty" id="empty">Noch keine Übersetzung. Quelle wählen und „Start“ drücken –<br>alles, was über die Lautsprecher läuft, erscheint hier auf <span id="empty-lang">Deutsch</span>.</div></main>
 <footer>
   <label for="size">Schrift</label><input id="size" type="range" min="14" max="40" value="20">
   <label><input id="follow" type="checkbox" checked> mitlaufen</label>
@@ -161,7 +165,7 @@
 </footer>
 <script>
 const $ = id => document.getElementById(id);
-let running = false, entries = [], config = {}, speech = {}, notice = "", outputMissing = false;
+let running = false, entries = [], config = {}, speech = {}, target = {}, notice = "", outputMissing = false;
 
 function setStatus(status, detail) {
   const s = $("status"); s.textContent = status; s.className = "pill " + status;
@@ -198,7 +202,19 @@ function fillSettings(st) {
   $("sp-on").checked = !!sp.enabled; $("sp-vol").value = sp.volume ?? 80;
   $("ex-box").hidden = !st.exclude_own_available; $("ex-own").checked = !!config.exclude_own;
   fillOutputs(st.output_devices, sp.device);
+  updateTarget(st.target);
   updateSpeech(st.speech || {});
+}
+function updateTarget(t) {
+  const sel = $("lang"), langs = t.languages || [];
+  if (JSON.stringify([t.languages, t.wanted]) !== JSON.stringify([target.languages, target.wanted])) { // sonst klappte ein offenes Menü zu
+    sel.innerHTML = "";
+    const add = (code, name) => { const o = document.createElement("option"); o.value = code; o.textContent = name; sel.appendChild(o); };
+    langs.forEach(l => add(l.code, l.name + (l.speech ? "" : " (nur Text)")));
+    if (!langs.some(l => l.code === t.wanted)) add(t.wanted, "⚠ " + t.wanted_name);
+  }
+  target = t; sel.value = t.wanted; sel.classList.toggle("warn", !!t.hint);
+  $("empty-lang").textContent = (langs.find(l => l.code === t.active) || { name: t.wanted_name }).name;
 }
 function fillOutputs(devs, selected) {
   const sel = $("sp-device"); sel.innerHTML = "";
@@ -220,7 +236,7 @@ function updateSpeech(sp) {
   (sp.voices || []).forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; sel.appendChild(o); });
   sel.value = cur; if (sel.value !== cur) { const o = document.createElement("option"); o.value = cur; o.textContent = cur; sel.appendChild(o); sel.value = cur; }
   $("sp-info").textContent = sp.own_excluded ? (sp.active ? "Läuft. " : "") + "Aufgenommen werden alle Ausgabegeräte ohne die eigene Sprachausgabe; dasselbe Gerät ist erlaubt."
-    : sp.active ? "Läuft." : running && !sp.available && (config.speech || {}).enabled ? "Der Server bietet gerade keine Sprachausgabe an."
+    : sp.active ? (target.hint || "Läuft.") : running && !sp.available && (config.speech || {}).enabled ? "Der Server bietet gerade keine Sprachausgabe an."
     : "Nicht dasselbe Gerät wie die Quelle wählen (z. B. Kopfhörer), sonst wird die Ausgabe wieder übersetzt.";
   $("speech-ind").classList.toggle("on", !!sp.active);
   $("speech-ind").title = sp.active ? "Sprachausgabe läuft" : "Sprachausgabe aus";
@@ -243,8 +259,8 @@ function addEntry(e) {
   const div = document.createElement("div"); div.className = "entry" + (e.speech_skipped ? " skipped" : "");
   div.dataset.seq = e.seq;
   const t = document.createElement("time"); t.textContent = e.time; t.title = "Latenz " + e.latency_ms + " ms";
-  const p = document.createElement("div"); p.textContent = e.text;
-  if (e.original) { const o = document.createElement("div"); o.className = "orig"; o.textContent = e.original; p.appendChild(o); }
+  const p = document.createElement("div"); p.textContent = e.text; p.lang = e.lang;
+  if (e.original) { const o = document.createElement("div"); o.className = "orig"; o.lang = ""; o.textContent = e.original; p.appendChild(o); }
   div.append(t, p); $("list").appendChild(div);
   if ($("follow").checked) $("list").scrollTop = $("list").scrollHeight;
 }
@@ -270,7 +286,7 @@ function currentConfig() {
     server: $("server").value.trim(), device: $("device").value,
     transcript: { enabled: $("tr-on").checked, text: $("tr-text").checked, jsonl: $("tr-jsonl").checked,
                   original: $("tr-orig").checked, dir: $("tr-dir").value.trim() },
-    speech: speechConfig(), exclude_own: $("ex-own").checked,
+    speech: speechConfig(), exclude_own: $("ex-own").checked, target_lang: $("lang").value,
   });
 }
 $("toggle").onclick = () => running ? api("/api/stop") : api("/api/start", currentConfig());
@@ -280,6 +296,10 @@ $("save-settings").onclick = async () => {
   try { const st = await api("/api/config", currentConfig()); fillSettings(st); $("saved").textContent = "gespeichert" + (running ? " – gilt ab dem nächsten Start" : ""); }
   catch (e) { $("saved").textContent = "Fehler: " + e.message; }
   setTimeout(() => $("saved").textContent = "", 4000);
+};
+$("lang").onchange = async () => {
+  try { await api("/api/target", { target_lang: $("lang").value }); } // Zustand kommt als Ereignis, die Antwort kann älter sein
+  catch (e) { $("lang").value = target.wanted; setNotice(e.message); }
 };
 ["sp-on", "sp-voice"].forEach(id => $(id).onchange = applySpeech);
 $("sp-device").onchange = () => { outputMissing = !!$("sp-device").selectedOptions[0].dataset.missing; showNotice(); applySpeech(); };
@@ -313,6 +333,7 @@ function connectEvents() {
     else if (m.type === "speaking") $("speaking").classList.toggle("on", m.data);
     else if (m.type === "cleared") clearList();
     else if (m.type === "transcript") showFiles(m.data);
+    else if (m.type === "target") { updateTarget(m.data); updateSpeech(speech); }
     else if (m.type === "speech") updateSpeech(m.data);
     else if (m.type === "speech_skipped") { const e = document.querySelector(`.entry[data-seq="${m.data}"]`); if (e) { e.classList.add("skipped"); e.querySelector("time").title += " · nicht vorgelesen"; } }
     else if (m.type === "level") $("level").style.width = Math.max(0, Math.min(100, (m.data + 60) / 60 * 100)) + "%";

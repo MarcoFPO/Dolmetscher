@@ -1,5 +1,5 @@
 // dolmetscher-client (Variante A, Web-Client): schneidet die Lautsprecher-Ausgabe mit, schickt sie an den
-// Dolmetscher-Server und zeigt die deutsche Übersetzung in einer lokalen Browser-Oberfläche.
+// Dolmetscher-Server und zeigt die Übersetzung (Vorgabe Deutsch) in einer lokalen Browser-Oberfläche.
 // Die Logik liegt in internal/clientcore; hier ist nur die HTTP-Oberfläche.
 package main
 
@@ -110,6 +110,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("/api/events", u.handleEvents)
 	mux.HandleFunc("POST /api/config", u.handleConfig)
 	mux.HandleFunc("POST /api/speech", u.handleSpeech)
+	mux.HandleFunc("POST /api/target", u.handleTarget)
 	mux.HandleFunc("GET /api/outputs", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, u.e.OutputDevices()) })
 	mux.HandleFunc("POST /api/transcript/open", u.handleOpenTranscripts)
 	mux.HandleFunc("/anzeige", serveFile(static, "anzeige.html"))
@@ -143,7 +144,7 @@ func (u *webUI) viewHandler() http.Handler {
 func publicEntries(in []clientcore.Entry) []clientcore.Entry {
 	out := make([]clientcore.Entry, len(in))
 	for i, e := range in {
-		out[i] = clientcore.Entry{Seq: e.Seq, Time: e.Time, Text: e.Text}
+		out[i] = clientcore.Entry{Seq: e.Seq, Time: e.Time, Text: e.Text, Lang: e.Lang}
 	}
 	return out
 }
@@ -174,6 +175,22 @@ func (u *webUI) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := u.e.SetSpeech(sc); err != nil {
 		http.Error(w, "nicht gespeichert: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, u.e.State())
+}
+
+// handleTarget wählt die Zielsprache (auch während einer Sitzung).
+func (u *webUI) handleTarget(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		TargetLang string `json:"target_lang"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		http.Error(w, "ungültige Zielsprache: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := u.e.SetTargetLang(in.TargetLang); err != nil {
+		http.Error(w, "Zielsprache: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, u.e.State())
