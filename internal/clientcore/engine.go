@@ -113,8 +113,13 @@ type Engine struct {
 	notice string      // Hinweis aus setNotice; st.Notice stellt lost voran
 	lost   string      // Hinweis auf eine unterbrochene Aufnahme ("" = keine)
 
+	// spMu ordnet SetSpeech sowie Beginn und Ende einer Verbindung: Sonst könnte SetSpeech die Ausgabe erst nach dem
+	// Ende der Verbindung öffnen, und die nächste spräche ungeprüft darauf weiter. Wird vor mu gesperrt.
+	spMu   sync.Mutex
+	speech SpeechConfig    // Sprachausgabe der laufenden Sitzung: vom Start bzw. zuletzt aus SetSpeech
 	conn   *websocket.Conn // laufende Verbindung (für das Umschalten der Sprachausgabe)
 	out    audio.Output    // offene Sprachausgabe
+	outDev string          // Gerät von out
 	player *audio.Player
 }
 
@@ -298,10 +303,13 @@ func (e *Engine) Running() bool {
 // Start beendet eine laufende Sitzung und beginnt eine neue mit c (asynchron).
 func (e *Engine) Start(c Config) {
 	e.Stop(proto.StopBenutzer)
+	e.spMu.Lock()
 	if err := e.SetConfig(c); err != nil {
 		log.Printf("Konfiguration nicht gespeichert: %v", err)
 	}
 	c = e.Config()
+	e.setSessionSpeech(c.Speech)
+	e.spMu.Unlock()
 	ctx, cancel := context.WithCancelCause(context.Background())
 	done := make(chan struct{})
 	e.mu.Lock()
@@ -422,6 +430,7 @@ func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte, r
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(1 << 20)
+	c.Speech = e.sessionSpeech() // während der Sitzung geänderte Sprachausgabe gilt auch nach einer Wiederverbindung
 	want := e.wantSpeech(c)
 	hello0 := proto.Msg{Type: proto.TypeHello, Client: e.opt.Name, Version: proto.Version, SampleRate: proto.SampleRate,
 		WantOriginal: c.Transcript.Enabled && c.Transcript.Original,
@@ -446,23 +455,8 @@ func (e *Engine) session(ctx context.Context, c Config, audioCh <-chan []byte, r
 	*ready = time.Now()
 	e.setStatus("läuft", "verbunden, Sitzung "+hello.Session)
 	e.transcriptErr(e.transcriptOf().connected(hello.Session, time.Now()))
-	if want && !e.speechReady(c, want, hello.Speech) && hello.Speech != nil && hello.Speech.Available {
-		// Ausgabe ließ sich nicht öffnen: Server soll nicht umsonst sprechen
-		wctx, wc := context.WithTimeout(ctx, 3*time.Second)
-		_ = wsjson.Write(wctx, conn, proto.Msg{Type: proto.TypeSpeech, Speech: &proto.Speech{Enabled: false}})
-		wc()
-	} else if !want {
-		e.speechReady(c, false, hello.Speech)
-	}
-	e.mu.Lock()
-	e.conn = conn
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		e.conn = nil
-		e.mu.Unlock()
-		e.stopOutput()
-	}()
+	e.speechBegin(ctx, c, conn, hello0.Speech, hello.Speech)
+	defer e.speechFinish()
 	for drained := false; !drained; { // Audio aus der Zeit ohne Verbindung verwerfen
 		select {
 		case <-audioCh:
